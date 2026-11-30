@@ -13,48 +13,10 @@
 // the only files it reads are the PNG and JPEG images an image request names.
 package main
 
-import (
-	"bufio"
-	"errors"
-	"io"
-	"os"
-)
+import "os"
 
 func main() {
-	in := bufio.NewReaderSize(os.Stdin, maxRequestBytes+1)
-	out := bufio.NewWriter(os.Stdout)
-
-	first, err := readRequest(in)
-	if err != nil {
-		if !errors.Is(err, io.EOF) {
-			_ = writeResponse(out, response{Error: err.Error()})
-		}
-		os.Exit(1)
-	}
-	if err := validateOpen(first); err != nil {
-		_ = writeResponse(out, response{Error: err.Error()})
-		os.Exit(1)
-	}
-	s := &session{
-		model:      newModel(first.Title, first.Width, first.Height, *first.Background),
-		in:         in,
-		out:        out,
-		headless:   first.Headless,
-		windowGone: make(chan struct{}),
-		script:     first.Script,
-		openID:     first.ID,
-	}
-	if s.headless {
-		// No window: the Canvas still records, clears, and saves drawings,
-		// and wait returns at once because there is no window to close.
-		close(s.windowGone)
-		if s.send(response{ID: first.ID, OK: true}) != nil {
-			os.Exit(1)
-		}
-		s.serve()
-		return
-	}
-	if err := runWindow(s); err != nil {
-		os.Exit(1)
+	if code := serveStreams(os.Stdin, os.Stdout); code != 0 {
+		os.Exit(code)
 	}
 }
