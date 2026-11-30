@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,23 +47,35 @@ var windowModes = []struct {
 func TestGUIHelperAndInProcessModesAgree(t *testing.T) {
 	cases := []struct {
 		name, program, script, dialogs, expected string
+		// unixPaths marks a script whose dialog answers are Unix paths,
+		// which are not absolute on Windows; there both modes must still
+		// behave identically.
+		unixPaths bool
 	}{
-		{"form", guiFormProgram, guiFormScript, "", guiFormExpected},
-		{"edit", guiEditProgram, guiEditScript, "", guiEditExpected},
-		{"style", guiStyleProgram, guiStyleScript, "", guiStyleExpected},
-		{"widgets and dialogs", guiWidgetsProgram, guiWidgetsScript, guiWidgetsDialogs, guiWidgetsExpected},
+		{"form", guiFormProgram, guiFormScript, "", guiFormExpected, false},
+		{"edit", guiEditProgram, guiEditScript, "", guiEditExpected, false},
+		{"style", guiStyleProgram, guiStyleScript, "", guiStyleExpected, false},
+		{"widgets and dialogs", guiWidgetsProgram, guiWidgetsScript, guiWidgetsDialogs, guiWidgetsExpected, true},
 	}
 	for _, testCase := range cases {
+		observed := map[string]string{}
 		for _, mode := range windowModes {
 			t.Run(testCase.name+"/"+mode.name, func(t *testing.T) {
 				useHeadlessGUI(t, testCase.script)
 				t.Setenv("AHDCODE_GUI_HEADLESS_DIALOGS", testCase.dialogs)
 				executable := buildWindowProgramIn(t, mode.inProcess, testCase.program)
 				stdout, stderr, code := runIn(t, executable, t.TempDir())
+				observed[mode.name] = fmt.Sprintf("exit %d\nstdout %q\nstderr %q", code, stdout, stderr)
+				if testCase.unixPaths && runtime.GOOS == "windows" {
+					return
+				}
 				if code != 0 || stdout != testCase.expected {
 					t.Fatalf("exit %d stderr %q\n have %q\n want %q", code, stderr, stdout, testCase.expected)
 				}
 			})
+		}
+		if observed["helper"] == "" || observed["helper"] != observed["inprocess"] {
+			t.Fatalf("%s: the modes differ\nhelper:\n%s\ninprocess:\n%s", testCase.name, observed["helper"], observed["inprocess"])
 		}
 	}
 }
