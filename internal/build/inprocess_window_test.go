@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +63,9 @@ var realWindowMu sync.Mutex
 type liveProgram struct {
 	t       *testing.T
 	command *exec.Cmd
-	output  *bytes.Buffer
+	output  *bytes.Buffer // standard output and error, interleaved
+	stdout  *bytes.Buffer
+	stderr  *bytes.Buffer
 	done    chan error
 }
 
@@ -70,12 +73,14 @@ func startLive(t *testing.T, executable string) *liveProgram {
 	t.Helper()
 	command := exec.Command(executable)
 	command.Dir = t.TempDir()
-	output := &bytes.Buffer{}
-	command.Stdout, command.Stderr = output, output
+	output, stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}, &bytes.Buffer{}
+	shared := &lockedWriter{target: output}
+	command.Stdout = io.MultiWriter(shared, stdout)
+	command.Stderr = io.MultiWriter(shared, stderr)
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	live := &liveProgram{t: t, command: command, output: output, done: make(chan error, 1)}
+	live := &liveProgram{t: t, command: command, output: output, stdout: stdout, stderr: stderr, done: make(chan error, 1)}
 	go func() { live.done <- command.Wait() }()
 	t.Cleanup(func() {
 		select {
@@ -89,6 +94,18 @@ func startLive(t *testing.T, executable string) *liveProgram {
 		}
 	})
 	return live
+}
+
+// lockedWriter lets the program's two streams share one buffer.
+type lockedWriter struct {
+	mu     sync.Mutex
+	target io.Writer
+}
+
+func (w *lockedWriter) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.target.Write(data)
 }
 
 // window waits for a top-level window titled exactly title and focuses it.
@@ -515,10 +532,23 @@ func TestRealWindowSelfDrivenModesAgree(t *testing.T) {
 			for _, name := range []string{"AHDCODE_GUI_HEADLESS", "AHDCODE_GUI_HEADLESS_EVENTS", "AHDCODE_GRAPHICS_HEADLESS"} {
 				t.Setenv(name, "")
 			}
+			t.Setenv("AHDCODE_HOST_TRACE", "1")
 			executable := buildWindowProgramIn(t, mode.inProcess, realSelfDrivenProgram)
 			live := startLive(t, executable)
-			if out := live.finish(); out != want {
-				t.Fatalf("output %q, want %q", out, want)
+			live.finish()
+			if live.stdout.String() != want {
+				t.Fatalf("output %q, want %q\nall output:\n%s", live.stdout.String(), want, live.output.String())
+			}
+			// Anything on standard error other than the host's own trace is
+			// a message the platform or a library printed: report it.
+			var unexpected []string
+			for _, line := range strings.Split(strings.TrimSpace(live.stderr.String()), "\n") {
+				if line != "" && !strings.HasPrefix(line, "host ") {
+					unexpected = append(unexpected, line)
+				}
+			}
+			if len(unexpected) > 0 {
+				t.Fatalf("%d unexpected lines on standard error; the program's output, in order:\n%s", len(unexpected), live.output.String())
 			}
 		})
 	}

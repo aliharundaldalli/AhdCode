@@ -17,8 +17,11 @@ package host
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
@@ -82,6 +85,7 @@ func (s *stack) step(closing, programDone bool) (top *entry, visible, stop bool)
 	}
 	top = s.open[len(s.open)-1]
 	if top != s.shown {
+		tracef("surface shown (%d open)", len(s.open))
 		s.shown = top
 		if top.activate != nil {
 			top.activate()
@@ -136,6 +140,16 @@ func (s *stack) fail(err error) {
 	s.open, s.pending, s.shown = nil, nil, nil
 }
 
+// trace, set by AHDCODE_HOST_TRACE=1, writes the loop's transitions to
+// standard error with a timestamp, to place platform messages in time.
+var trace = os.Getenv("AHDCODE_HOST_TRACE") == "1"
+
+func tracef(format string, arguments ...any) {
+	if trace {
+		fmt.Fprintf(os.Stderr, "host %s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, arguments...)...)
+	}
+}
+
 var (
 	state       stack
 	started     = make(chan struct{})
@@ -162,7 +176,15 @@ func Main(program func()) {
 	}
 	running.Store(true)
 	ebiten.SetWindowClosingHandled(true)
+	// Every surface draws its whole frame, so clearing the screen first is
+	// never needed. Without it, a frame in which nothing is drawn (no surface
+	// open, window hidden) leaves the screen unmodified, and Ebitengine stops
+	// presenting; clearing marked every such frame modified, and on macOS each
+	// one asked a hidden window for a Metal drawable.
+	ebiten.SetScreenClearedEveryFrame(false)
+	tracef("loop start")
 	err := runLoop()
+	tracef("loop end: %v", err)
 	if err == nil {
 		err = errors.New("the window loop has ended")
 	}
@@ -210,6 +232,7 @@ func (loop) Update() error {
 		return ebiten.Termination
 	}
 	if ebiten.IsWindowVisible() != visible {
+		tracef("window visible=%v", visible)
 		ebiten.SetWindowVisible(visible)
 	}
 	if top == nil {
