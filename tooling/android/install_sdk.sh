@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Install the Android SDK packages AhdCode's Android builds and tests use, into
+# an empty folder, accepting exactly one license: Google's Android Software
+# Development Kit License Agreement ("android-sdk-license"). The project owner
+# reviewed and accepted it for this repository's CI on 2026-11-30; read it at
+# https://developer.android.com/studio/terms before running this yourself.
+#
+#   tooling/android/install_sdk.sh <sdk-folder> [--emulator]
+#
+# --emulator also installs the emulator and an x86_64 system image (same
+# license). The script stops if any other license would be needed.
+set -euo pipefail
+
+SDK=${1:?usage: install_sdk.sh <sdk-folder> [--emulator]}
+EMULATOR=${2:-}
+TOOLS_ZIP=commandlinetools-linux-16111833_latest.zip
+TOOLS_SHA1=e025545c62a8e64c7559119566a569fb1dec5f60
+# The hash sdkmanager records for the accepted text of android-sdk-license.
+LICENSE_HASH=24333f8a63b6825ea9c5514f83c2829b004d1fee
+
+PACKAGES=("platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358")
+if [ "$EMULATOR" = "--emulator" ]; then
+  PACKAGES+=("emulator" "system-images;android-35;default;x86_64")
+fi
+
+mkdir -p "$SDK/cmdline-tools"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+curl -fsSL -o "$work/tools.zip" "https://dl.google.com/android/repository/$TOOLS_ZIP"
+echo "$TOOLS_SHA1  $work/tools.zip" | sha1sum -c -
+unzip -q "$work/tools.zip" -d "$work"
+rm -rf "$SDK/cmdline-tools/latest"
+mv "$work/cmdline-tools" "$SDK/cmdline-tools/latest"
+
+# Before anything is installed, every package must be one Google's repository
+# lists under android-sdk-license. (This sdkmanager, the "Android CLI" one,
+# records a package's license itself without asking, so its prompt cannot be
+# relied on to stop a package under another license.)
+curl -fsSL -o "$work/repository.xml" https://dl.google.com/android/repository/repository2-3.xml
+curl -fsSL -o "$work/images.xml" https://dl.google.com/android/repository/sys-img/android/sys-img2-3.xml
+python3 -I - "$work/repository.xml" "$work/images.xml" "${PACKAGES[@]}" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+# sdkmanager installs from the stable channel (channel-0) by default.
+stable = {}
+for path in sys.argv[1:3]:
+    for package in ET.parse(path).getroot().iter('remotePackage'):
+        channel = package.find('channelRef')
+        if channel is not None and channel.get('ref') == 'channel-0':
+            refs = {use.get('ref') for use in package.iter('uses-license')}
+            stable.setdefault(package.get('path'), set()).update(refs)
+for name in sys.argv[3:]:
+    found = stable.get(name)
+    if not found:
+        sys.exit(f'{name} has no stable release in Google\'s repository listing; nothing was installed')
+    if found != {'android-sdk-license'}:
+        sys.exit(f'{name} needs {sorted(found)}, not only android-sdk-license; nothing was installed')
+    print(f'  {name}: android-sdk-license')
+PY
+
+# Record the acceptance of android-sdk-license, by the hash sdkmanager uses.
+mkdir -p "$SDK/licenses"
+printf '\n%s' "$LICENSE_HASH" > "$SDK/licenses/android-sdk-license"
+"$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "${PACKAGES[@]}" < /dev/null
+
+accepted=$(ls "$SDK/licenses")
+if [ "$accepted" != "android-sdk-license" ]; then
+  echo "unexpected licenses were accepted: $accepted" >&2
+  exit 1
+fi
+echo "Installed into $SDK with only android-sdk-license accepted:"
+for package in "${PACKAGES[@]}"; do echo "  $package"; done

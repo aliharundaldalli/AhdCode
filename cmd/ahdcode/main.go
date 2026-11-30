@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -53,8 +54,8 @@ usage:
   ahdcode doctor mobile                      check the Android and iOS build tools (changes nothing)
   ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                   [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
-                  [--inprocess]
-                                             make a desktop or Web application package
+                  [--inprocess] [--app-id <id>] [--version-code <n>] [--version-name <text>]
+                                             make a desktop, Web or Android (--target android-arm64) package
   ahdcode run   <entry.ahd> [-- <args>...]   compile and run
   ahdcode dev   [--https [--cert FILE --key FILE]] <entry.ahd>
                                             watch, rebuild, and restart on save
@@ -230,7 +231,10 @@ func runBuild(arguments []string, outputWriter, errorOutput io.Writer) int {
 func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 	var options packaging.Options
 	values := map[string]*string{"--name": &options.Name, "--output": &options.Output, "-o": &options.Output,
-		"--icon": &options.Icon, "--target": &options.Target, "--helpers": &options.Helpers}
+		"--icon": &options.Icon, "--target": &options.Target, "--helpers": &options.Helpers,
+		"--app-id": &options.AppID, "--version-name": &options.VersionName}
+	versionCode := ""
+	values["--version-code"] = &versionCode
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
 		if argument == "--console" {
@@ -271,6 +275,14 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 	if options.Entry == "" {
 		fmt.Fprint(errorOutput, usage)
 		return 2
+	}
+	if versionCode != "" {
+		code, err := strconv.Atoi(versionCode)
+		if err != nil || code < 1 || code > 2100000000 {
+			fmt.Fprintln(errorOutput, "ahdcode package: --version-code must be a whole number from 1 to 2100000000")
+			return 2
+		}
+		options.VersionCode = code
 	}
 	if options.InProcess && options.Web {
 		fmt.Fprintln(errorOutput, "ahdcode package: --inprocess cannot be combined with --web")

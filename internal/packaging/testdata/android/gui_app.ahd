@@ -1,0 +1,54 @@
+bring GUI
+from GUI bring (Window, Container, Label, Button, TextInput)
+
+// The Android device test finds each control by its color in a screenshot.
+saves: Int := 0
+pauses: Int := 0
+resumes: Int := 0
+window: Window := GUI.window(title: "AhdCode Android test", width: 360, height: 400)
+form: Container := window.column()
+form.label("Name")
+name: TextInput := form.textInput(placeholder: "type here")
+name.setBackground("#00FFFF")
+save: Button := form.button("Save")
+save.setBackground("#FF00FF")
+details: Button := form.button("Details")
+details.setBackground("#FFFF00")
+status: Label := form.label("ready")
+
+saved: Function := () -> Nothing uses [@saves] {
+    name: Global TextInput
+    status: Global Label
+    saves = saves + 1
+    status.setText("saved {saves}")
+    write("save {saves} name={name.text()}")
+}
+showDetails: Function := () -> Nothing {
+    second: Local Window := GUI.window(title: "Details", width: 360, height: 400)
+    page: Local Container := second.column()
+    page.label("Details")
+    done: Local Button := page.button("Done")
+    done.setBackground("#00FF00")
+    finish: Local Function := () -> Nothing uses [#second] {
+        second.close()
+    }
+    done.onClick(finish)
+    write("details open")
+    second.wait()
+    write("details closed")
+}
+paused: Function := () -> Nothing uses [@pauses] {
+    pauses = pauses + 1
+    write("paused {pauses}")
+}
+resumed: Function := () -> Nothing uses [@resumes] {
+    resumes = resumes + 1
+    write("resumed {resumes}")
+}
+save.onClick(saved)
+details.onClick(showDetails)
+GUI.onPause(paused)
+GUI.onResume(resumed)
+write("started")
+window.wait()
+write("closed saves={saves} pauses={pauses} resumes={resumes}")

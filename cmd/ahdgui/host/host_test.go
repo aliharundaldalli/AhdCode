@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/hajimehoshi/ebiten/v2"
 )
 
 func newEntry(name string, activated *[]string) *entry {
@@ -121,5 +123,62 @@ func TestStackWaitsForLayoutBeforeUpdatingOrDrawing(t *testing.T) {
 	}
 	if top, _, _ := frame(&s, false, false); top != a || s.drawable() != a {
 		t.Fatal("the next frame did not update and draw the laid-out surface")
+	}
+}
+
+// lifeSurface records the lifecycle events the host reports to it.
+type lifeSurface struct{ events []string }
+
+func (*lifeSurface) Update() error                       { return nil }
+func (*lifeSurface) Draw(*ebiten.Image)                  {}
+func (*lifeSurface) Layout(width, height int) (int, int) { return width, height }
+func (l *lifeSurface) Lifecycle(kind string)             { l.events = append(l.events, kind) }
+
+// plainSurface cannot report lifecycle events; the host skips it.
+type plainSurface struct{}
+
+func (plainSurface) Update() error                       { return nil }
+func (plainSurface) Draw(*ebiten.Image)                  {}
+func (plainSurface) Layout(width, height int) (int, int) { return width, height }
+
+// The platform's pause and resume reach every surface, open or still
+// waiting to be shown, so whichever Window or Canvas the program waits on
+// reports it; other kinds are ignored.
+func TestLifecycleReachesEveryOpenAndPendingSurface(t *testing.T) {
+	open, pending := &lifeSurface{}, &lifeSurface{}
+	state.mu.Lock()
+	state.open = []*entry{{game: open}, {game: plainSurface{}}}
+	state.pending = []*entry{{game: pending}}
+	state.mu.Unlock()
+	defer func() {
+		state.mu.Lock()
+		state.open, state.pending = nil, nil
+		state.mu.Unlock()
+	}()
+	Lifecycle("pause")
+	Lifecycle("resume")
+	Lifecycle("stop")
+	for name, surface := range map[string]*lifeSurface{"open": open, "pending": pending} {
+		if got := strings.Join(surface.events, " "); got != "pause resume" {
+			t.Fatalf("%s surface got %q, want \"pause resume\"", name, got)
+		}
+	}
+}
+
+// The back gesture closes the top surface once, like closing the window.
+func TestBackClosesTheTopSurfaceOnce(t *testing.T) {
+	var s stack
+	var activated []string
+	first, second := newEntry("first", &activated), newEntry("second", &activated)
+	s.pending = []*entry{first}
+	settle(&s)
+	s.pending = []*entry{second}
+	settle(&s)
+	Back()
+	if top, _, _ := frame(&s, backRequested.Swap(false), false); top != first {
+		t.Fatal("back did not reveal the surface beneath")
+	}
+	if top, _, _ := frame(&s, backRequested.Swap(false), false); top != first {
+		t.Fatal("one back gesture closed more than one surface")
 	}
 }

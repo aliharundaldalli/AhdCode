@@ -23,7 +23,7 @@ ahdcode check <entry.ahd> [--format text|json]
 ahdcode doctor mobile
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
-                [--inprocess]
+                [--inprocess] [--app-id <id>] [--version-code <n>] [--version-name <text>]
 ahdcode run <entry.ahd> [-- <args>...]
 ahdcode dev [--https [--cert FILE --key FILE]] <entry.ahd>
 ahdcode stop <app.dev|app.run>
@@ -56,7 +56,13 @@ raporlar: Go, bir JDK, Android SDK (`ANDROID_HOME` ya da platformun varsayılan
 klasörü) ile platform-tools, bir platform ve build-tools, NDK
 (`ANDROID_NDK_HOME` ya da SDK'nın `ndk` klasöründeki en yenisi) ve macOS'ta
 Xcode. Hiçbir şey kurmaz ya da değiştirmez; Android araç zinciri eksikken 1
-koduyla çıkar. Android paketlemesinin kendisi henüz yoktur.
+koduyla çıkar.
+
+`package --target android-arm64` (v3.0 geliştirmesi), GUI Window'u ya da
+Graphics Canvas'ı olan bir programdan Android APK'sı yapar; `android-x64`
+x86_64 emülatörü için derler, `android-arm64,android-x64` ikisini tek APK'ya
+koyar. `--app-id` (varsayılan `dev.ahdcode.app.<ad>`), `--version-code` ve
+`--version-name` yalnızca Android için geçerlidir. Bkz. [Mobil](MOBILE_TR.md).
 
 `build` ve `package` için `--inprocess` (deneysel, v3.0 geliştirmesi), SQLite
 motorunu `ahdsqlite` yardımcı süreci yerine programın içine bağlar. Hâlâ

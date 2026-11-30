@@ -51,6 +51,7 @@ var documentationManifest = []string{
 	"LIST_API.md",
 	"LSP.md",
 	"MATH.md",
+	"MOBILE.md",
 	"MODULES.md",
 	"MYSQL.md",
 	"NUMERIC.md",

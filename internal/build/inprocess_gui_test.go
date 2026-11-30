@@ -265,7 +265,7 @@ func TestGUIArchiveMatchesTheHelpers(t *testing.T) {
 		compare(helper.archived+"/core/", directory, func(name string) bool { return source(name) && !window[name] && !process[name] })
 		compare(helper.archived+"/window/", directory, func(name string) bool { return source(name) && window[name] })
 	}
-	compare("host/", filepath.Join(root, "ahdgui", "host"), func(name string) bool { return name == "host.go" })
+	compare("host/", filepath.Join(root, "ahdgui", "host"), func(name string) bool { return !strings.HasSuffix(name, "_test.go") })
 	compare("identity/", filepath.Join(root, "ahdidentity"), func(name string) bool {
 		return (strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")) || strings.HasSuffix(name, ".png")
 	})

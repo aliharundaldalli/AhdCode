@@ -68,6 +68,12 @@ type Options struct {
 	// the ahdsqlite helper (see build.Options.InProcess). It is experimental
 	// and rejects programs that need any other helper.
 	InProcess bool
+	// AppID, VersionCode and VersionName describe an Android application
+	// (--target android-arm64); they default to dev.ahdcode.app.<name>, 1
+	// and "1.0".
+	AppID       string
+	VersionCode int
+	VersionName string
 }
 
 // Result describes a finished application.
@@ -249,6 +255,12 @@ func Package(options Options) Result {
 	}
 	if options.Target == "" {
 		options.Target = HostTarget()
+	}
+	if isAndroidTarget(options.Target) {
+		return packageAndroid(options, result)
+	}
+	if options.AppID != "" || options.VersionCode != 0 || options.VersionName != "" {
+		return fail("--app-id, --version-code and --version-name apply only to Android targets")
 	}
 	target, known := Targets[options.Target]
 	if !known {
@@ -432,7 +444,7 @@ func targetList() string {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return strings.Join(names, ", ") + ", android-arm64, android-x64"
 }
 
 // layout is where everything goes inside an application.

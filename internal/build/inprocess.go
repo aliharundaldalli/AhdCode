@@ -141,6 +141,10 @@ func runGame(w *window) error {
 // main thread the window loop owns, so the drawn dialog is used everywhere.
 func nativeDialog(dialogRequest) (dialogResult, bool, error) { return dialogResult{}, false, nil }
 
+// Lifecycle reports the application's pause or resume, which the platform
+// sent to the window loop, to the program as this session's event.
+func (w *window) Lifecycle(kind string) { w.session.emit(event{Event: kind}) }
+
 // Serve runs one session over input and output, as the helper does over its
 // standard streams, and returns the helper's exit code.
 func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, output) }
@@ -177,9 +181,22 @@ func runGame(w *window) (err error) {
 	})
 }
 
+// Lifecycle reports the application's pause or resume, which the platform
+// sent to the window loop, to the program as this session's event.
+func (w *window) Lifecycle(kind string) { w.session.emit(event{Event: kind}) }
+
 // Serve runs one session over input and output, as the helper does over its
 // standard streams, and returns the helper's exit code.
 func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, output) }
+`
+
+// guiMobileDriver completes the in-process GUI on a phone, where every Window
+// is a screen and fills the display. Desktop builds exclude it.
+const guiMobileDriver = `//go:build android || ios
+
+package ahdgui
+
+func init() { fillScreen = true }
 `
 
 // helperPackage turns one archived helper (core plus window driver files)
@@ -242,7 +259,9 @@ func linkWindowing(program *backend.GeneratedProgram) (*backend.GeneratedProgram
 			return fail(err)
 		}
 		copyProgram.Files = append(copyProgram.Files, files...)
-		copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", "inprocess_driver.go"), Content: guiDriver})
+		copyProgram.Files = append(copyProgram.Files,
+			backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", "inprocess_driver.go"), Content: guiDriver},
+			backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", "inprocess_mobile.go"), Content: guiMobileDriver})
 		hooks += "\tahdguicore " + strconv.Quote(inProcessGUIPath) + "\n"
 		init += "\tahdGUIInProcess = ahdguicore.Serve\n"
 	}

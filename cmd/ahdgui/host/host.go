@@ -165,51 +165,6 @@ var (
 	hidden bool
 )
 
-// Main runs program on a new goroutine and keeps the calling goroutine, the
-// main thread, for the window loop. The loop starts when the first surface
-// opens; Main returns when program has returned and the loop, if it ran, has
-// ended.
-func Main(program func()) {
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		defer programDone.Store(true)
-		program()
-	}()
-	select {
-	case <-finished:
-		return
-	case <-started:
-	}
-	running.Store(true)
-	ebiten.SetWindowClosingHandled(true)
-	// Every surface draws its whole frame, so clearing the screen first is
-	// never needed. Without it, a frame in which nothing is drawn (no surface
-	// open, window hidden) leaves the screen unmodified, and Ebitengine stops
-	// presenting; clearing marked every such frame modified, and on macOS each
-	// one asked a hidden window for a Metal drawable.
-	ebiten.SetScreenClearedEveryFrame(false)
-	tracef("loop start")
-	err := runLoop()
-	tracef("loop end: %v", err)
-	if err == nil {
-		err = errors.New("the window loop has ended")
-	}
-	state.mu.Lock()
-	state.fail(err)
-	state.mu.Unlock()
-	<-finished
-}
-
-func runLoop() (err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = errLibraryStopped
-		}
-	}()
-	return ebiten.RunGame(loop{})
-}
-
 // Run shows game as the top surface and blocks until it is finished: its
 // Update returned ebiten.Termination, the user closed the window while it was
 // on top, or the program ended. activate re-applies the surface's window
@@ -228,12 +183,43 @@ func Run(game Surface, activate func()) error {
 	return <-done
 }
 
+// lifecycleSurface is a surface that reports the application's pause and
+// resume to its session: the GUI's Windows and the Graphics Canvases do.
+type lifecycleSurface interface{ Lifecycle(kind string) }
+
+// Lifecycle tells every open surface that the application was paused
+// ("pause") or resumed ("resume"). A phone's platform calls it; a desktop
+// never does. Each surface's session reports the event to the program, whose
+// runtime runs the handler once per change of state.
+func Lifecycle(kind string) {
+	if kind != "pause" && kind != "resume" {
+		return
+	}
+	state.mu.Lock()
+	targets := append(append([]*entry(nil), state.open...), state.pending...)
+	state.mu.Unlock()
+	tracef("lifecycle %s to %d surfaces", kind, len(targets))
+	for _, target := range targets {
+		if surface, ok := target.game.(lifecycleSurface); ok {
+			surface.Lifecycle(kind)
+		}
+	}
+}
+
+// backRequested is set by Back and taken by the next frame.
+var backRequested atomic.Bool
+
+// Back closes the top surface, as closing the window does on a desktop: on a
+// phone the system back gesture means "close this screen". A desktop never
+// calls it.
+func Back() { backRequested.Store(true) }
+
 // loop is the one game Ebitengine runs.
 type loop struct{}
 
 func (loop) Update() error {
 	state.mu.Lock()
-	top, visible, stop := state.step(running.Load() && ebiten.IsWindowBeingClosed(), programDone.Load())
+	top, visible, stop := state.step(backRequested.Swap(false) || (running.Load() && ebiten.IsWindowBeingClosed()), programDone.Load())
 	state.mu.Unlock()
 	if stop {
 		return ebiten.Termination

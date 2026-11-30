@@ -145,7 +145,7 @@ func Doctor(env Environment) (checks []Check, androidReady bool) {
 	}
 
 	// The binding tool.
-	add("ebitenmobile", Info, "AhdCode will build it from its pinned Ebitengine source; Android packaging is not available yet")
+	add("ebitenmobile", Info, "fetched at its pinned version (Ebitengine v2.10.2) through the Go module proxy when an Android application is first packaged")
 
 	// iOS.
 	if env.GOOS != "darwin" {

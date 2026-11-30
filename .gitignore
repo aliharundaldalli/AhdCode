@@ -24,3 +24,11 @@ results.json
 
 # v2.5 examples write their scratch output into fresh run-<uuid>/ folders
 /examples/v2.5/**/run-*/
+
+# Android build outputs and signing keys never belong in the repository.
+*.apk
+*.aab
+*.aar
+*.keystore
+*.jks
+local.properties

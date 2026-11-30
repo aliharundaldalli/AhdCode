@@ -5,7 +5,8 @@ The archive (internal/backend/golang/ahdruntime/guivendor/gui.tar.gz) holds:
 
   gui/core/*.go, gui/window/*.go            cmd/ahdgui's core and window driver
   graphics/core/*.go, graphics/window/*.go  the same for cmd/ahdgraphics
-  host/host.go                              cmd/ahdgui/host, the shared window loop
+  host/*.go                                 cmd/ahdgui/host, the shared window loop
+                                            (desktop and mobile entry files)
   identity/*                                cmd/ahdidentity (name and icon)
   vendor/...                                `go mod vendor` output for all of the
                                             above, at the versions cmd/ahdgui/go.mod
@@ -32,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'internal/backend/golang/ahdruntime/guivendor/gui.tar.gz'
 HELPERS = {'gui': ROOT / 'cmd/ahdgui', 'graphics': ROOT / 'cmd/ahdgraphics'}
 IDENTITY = ROOT / 'cmd/ahdidentity'
-HOST = ROOT / 'cmd/ahdgui/host/host.go'
+HOST = ROOT / 'cmd/ahdgui/host'
 
 
 def listed(serve_text, heading):
@@ -98,8 +99,10 @@ def main():
         for path in window:
             entries[f'{name}/window/{path.name}'] = path.read_bytes()
         sources += core + window
-    entries['host/host.go'] = HOST.read_bytes()
-    sources.append(HOST)
+    host = sorted(p for p in HOST.glob('*.go') if not p.name.endswith('_test.go'))
+    for path in host:
+        entries[f'host/{path.name}'] = path.read_bytes()
+    sources += host
     identity = sorted(p for p in IDENTITY.iterdir() if p.is_file() and p.suffix in ('.go', '.png')
                       and not p.name.endswith('_test.go'))
     for path in identity:

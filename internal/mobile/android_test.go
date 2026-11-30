@@ -1,0 +1,199 @@
+package mobile
+
+import (
+	"archive/zip"
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestApplicationIDs(t *testing.T) {
+	for id, valid := range map[string]bool{
+		"dev.ahdcode.app.notes": true, "com.example.Ledger_2": true,
+		"notes": false, "dev..notes": false, "dev.2notes": false, "dev.class.notes": false,
+		"dev.notes.": false, ".dev.notes": false, "dev.not-es": false, "dev.ünlü": false,
+	} {
+		if ValidApplicationID(id) != valid {
+			t.Errorf("ValidApplicationID(%q) = %v", id, !valid)
+		}
+	}
+	for name, want := range map[string]string{
+		"Ledger App": "dev.ahdcode.app.ledger_app",
+		"hello":      "dev.ahdcode.app.hello",
+		"2048":       "dev.ahdcode.app.app_2048",
+		"class":      "dev.ahdcode.app.app_class",
+		"Ayşe'nin":   "dev.ahdcode.app.ay_e_nin",
+		"...":        "dev.ahdcode.app.app",
+	} {
+		got := DefaultApplicationID(name)
+		if got != want || !ValidApplicationID(got) {
+			t.Errorf("DefaultApplicationID(%q) = %q, want %q (valid)", name, got, want)
+		}
+	}
+}
+
+// The label is user text: it is escaped, and the manifest asks for no
+// permission and keeps the application's data out of backups.
+func TestManifestEscapesTheLabelAndAsksForNothing(t *testing.T) {
+	manifest := androidManifest(AndroidApp{ID: "dev.ahdcode.app.x", Label: `A&B "<x>"`, VersionCode: 3, VersionName: "1.2"}, false)
+	for _, want := range []string{`android:label="A&amp;B &quot;&lt;x&gt;&quot;"`, `android:versionCode="3"`,
+		`android:allowBackup="false"`, `android:extractNativeLibs="false"`, `package="dev.ahdcode.app.x"`} {
+		if !strings.Contains(manifest, want) {
+			t.Errorf("manifest lacks %s:\n%s", want, manifest)
+		}
+	}
+	if strings.Contains(manifest, "uses-permission") || strings.Contains(manifest, "android:icon") {
+		t.Errorf("unexpected permission or icon:\n%s", manifest)
+	}
+}
+
+// The activity starts the program in its private folders before showing it,
+// forwards the lifecycle and back gesture, and keeps the view in the safe
+// area.
+func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
+	source := mainActivity("dev.ahdcode.app.x")
+	order := []string{"Ahdmobile.start(getFilesDir()", "new EbitenView(this)", "setOnApplyWindowInsetsListener",
+		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
+		"Ahdmobile.onPause();", "view.suspendGame();", "view.resumeGame();", "Ahdmobile.onResume();", "Ahdmobile.back();"}
+	position := 0
+	for _, want := range order {
+		index := strings.Index(source[position:], want)
+		if index < 0 {
+			t.Fatalf("activity lacks %q after position %d:\n%s", want, position, source)
+		}
+		position += index
+	}
+}
+
+func writeZip(t *testing.T, path string, files map[string][]byte) {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for name, data := range files {
+		stream, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream.Write(data)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buffer.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadAARNeedsEveryRequestedABI(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.aar")
+	writeZip(t, path, map[string][]byte{"classes.jar": []byte("jar"), "jni/arm64-v8a/libgojni.so": []byte("elf"), "R.txt": nil})
+	classes, libraries, err := readAAR(path, []string{"arm64-v8a"})
+	if err != nil || string(classes) != "jar" || string(libraries["lib/arm64-v8a/libgojni.so"]) != "elf" || len(libraries) != 1 {
+		t.Fatalf("readAAR: %q %v %v", classes, libraries, err)
+	}
+	if _, _, err := readAAR(path, []string{"arm64-v8a", "x86_64"}); err == nil || !strings.Contains(err.Error(), "x86_64") {
+		t.Fatalf("a missing ABI was not reported: %v", err)
+	}
+}
+
+// The APK keeps aapt2's entries, compresses the code, and stores the native
+// libraries uncompressed so the platform can map them from the APK.
+func TestAssembleAPKStoresNativeLibraries(t *testing.T) {
+	dir := t.TempDir()
+	base, output := filepath.Join(dir, "base.apk"), filepath.Join(dir, "out.apk")
+	writeZip(t, base, map[string][]byte{"AndroidManifest.xml": []byte("m"), "resources.arsc": []byte("r")})
+	if err := assembleAPK(base, output, []byte("dex"), map[string][]byte{"lib/arm64-v8a/libgojni.so": []byte("elf")}); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.OpenReader(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	methods := map[string]uint16{}
+	for _, file := range reader.File {
+		methods[file.Name] = file.Method
+	}
+	if len(methods) != 4 || methods["classes.dex"] != zip.Deflate || methods["lib/arm64-v8a/libgojni.so"] != zip.Store {
+		t.Fatalf("entries %v", methods)
+	}
+}
+
+// BuildAPK runs the steps in order with the toolchain's programs, signs
+// with the key it is given, and never asks the binder for an ABI that was
+// not requested.
+func TestBuildAPKRunsEveryStepInOrder(t *testing.T) {
+	work := t.TempDir()
+	tools := AndroidToolchain{SDK: "/sdk", NDK: "/sdk/ndk/28", BuildTools: "/sdk/build-tools/35.0.0",
+		PlatformJar: "/sdk/platforms/android-35/android.jar", Platform: 35, Javac: "javac", Keytool: "keytool"}
+	var bound []string
+	bind := func(goTargets []string, minSDK int, javaPackage, aar string, env []string) (string, error) {
+		bound = append(bound, strings.Join(goTargets, ","), javaPackage)
+		if minSDK != DefaultMinSDK || !strings.Contains(strings.Join(env, " "), "ANDROID_NDK_HOME=/sdk/ndk/28") {
+			t.Errorf("bind got min SDK %d, env %v", minSDK, env)
+		}
+		writeZip(t, aar, map[string][]byte{"classes.jar": []byte("jar"), "jni/arm64-v8a/libgojni.so": []byte("elf")})
+		return "", nil
+	}
+	var steps []string
+	run := func(dir string, env []string, name string, args ...string) (string, error) {
+		steps = append(steps, filepath.Base(name)+" "+args[0])
+		switch filepath.Base(name) {
+		case "aapt2":
+			if args[0] == "link" {
+				writeZip(t, filepath.Join(work, "base.apk"), map[string][]byte{"AndroidManifest.xml": []byte("m")})
+			}
+		case "d8":
+			os.WriteFile(filepath.Join(work, "dex", "classes.dex"), []byte("dex"), 0o600)
+		case "zipalign":
+			data, _ := os.ReadFile(args[len(args)-2])
+			os.WriteFile(args[len(args)-1], data, 0o600)
+		case "apksigner":
+			if args[0] == "sign" {
+				for index, arg := range args {
+					if arg == "--ks" && args[index+1] != "/keys/release.jks" {
+						t.Errorf("signed with %s", args[index+1])
+					}
+					if arg == "--out" {
+						os.WriteFile(args[index+1], []byte("apk"), 0o600)
+					}
+				}
+			}
+		}
+		return "", nil
+	}
+	app := AndroidApp{ID: "dev.ahdcode.app.x", Label: "X", Targets: []string{"android-arm64"}, Icon: []byte("png"),
+		Keystore: "/keys/release.jks", KeystorePassword: "secret", KeyAlias: "release"}
+	output := filepath.Join(work, "out", "X.apk")
+	if err := BuildAPK(tools, app, bind, run, work, output); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(bound, " ") != "android/arm64 dev.ahdcode.app.x" {
+		t.Fatalf("bound %v", bound)
+	}
+	want := "aapt2 compile|aapt2 link|javac --release|d8 --release|zipalign -f|apksigner sign|apksigner verify"
+	if got := strings.Join(steps, "|"); got != want {
+		t.Fatalf("steps\n%s\nwant\n%s", got, want)
+	}
+	if _, err := os.Stat(output); err != nil {
+		t.Fatal(err)
+	}
+	if err := BuildAPK(tools, AndroidApp{ID: "notes", Targets: []string{"android-arm64"}}, bind, run, work, output); err == nil {
+		t.Fatal("an invalid application id was accepted")
+	}
+	if err := BuildAPK(tools, AndroidApp{ID: "dev.x.y", Targets: []string{"android-mips"}}, bind, run, work, output); err == nil {
+		t.Fatal("an unknown target was accepted")
+	}
+}
+
+func TestFindAndroidReportsWhatIsMissing(t *testing.T) {
+	env := Environment{GOOS: "linux", Home: t.TempDir(), GoTool: "",
+		Getenv:  func(string) string { return "" },
+		Command: func(string, ...string) (string, error) { return "", os.ErrNotExist }}
+	_, err := FindAndroid(env)
+	if err == nil || !strings.Contains(err.Error(), "Android SDK") || !strings.Contains(err.Error(), "doctor mobile") {
+		t.Fatalf("FindAndroid: %v", err)
+	}
+}

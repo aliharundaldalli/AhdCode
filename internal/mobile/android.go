@@ -1,0 +1,574 @@
+package mobile
+
+import (
+	"archive/zip"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// AndroidToolchain is what an Android build uses, found the way Doctor
+// reports it.
+type AndroidToolchain struct {
+	SDK         string
+	NDK         string
+	BuildTools  string // the newest build-tools folder
+	PlatformJar string // android.jar of the newest platform
+	Platform    int
+	Javac       string
+	Keytool     string
+}
+
+// FindAndroid resolves the toolchain or explains, in the words `ahdcode
+// doctor mobile` uses, what is missing. It changes nothing on the computer.
+func FindAndroid(env Environment) (AndroidToolchain, error) {
+	checks, ready := Doctor(env)
+	if !ready {
+		var missing []string
+		for _, check := range checks {
+			if check.Status == Missing && check.Name != "Xcode (iOS)" {
+				missing = append(missing, check.Name+": "+check.Detail)
+			}
+		}
+		return AndroidToolchain{}, fmt.Errorf("the Android toolchain is incomplete (run `ahdcode doctor mobile`):\n  %s", strings.Join(missing, "\n  "))
+	}
+	tools := AndroidToolchain{SDK: env.Getenv("ANDROID_HOME")}
+	if tools.SDK == "" {
+		tools.SDK = defaultSDK(env)
+	}
+	if root := env.Getenv("ANDROID_NDK_HOME"); root != "" {
+		tools.NDK = root
+	} else if version, ok := newestVersionDir(filepath.Join(tools.SDK, "ndk")); ok {
+		tools.NDK = filepath.Join(tools.SDK, "ndk", version)
+	}
+	if version, ok := newestVersionDir(filepath.Join(tools.SDK, "build-tools")); ok {
+		tools.BuildTools = filepath.Join(tools.SDK, "build-tools", version)
+	}
+	if level, ok := newestNumbered(filepath.Join(tools.SDK, "platforms"), "android-"); ok {
+		tools.Platform = level
+		tools.PlatformJar = filepath.Join(tools.SDK, "platforms", "android-"+strconv.Itoa(level), "android.jar")
+	}
+	tools.Javac, tools.Keytool = "javac", "keytool"
+	if home := env.Getenv("JAVA_HOME"); home != "" {
+		tools.Javac = filepath.Join(home, "bin", executable(env.GOOS, "javac"))
+		tools.Keytool = filepath.Join(home, "bin", executable(env.GOOS, "keytool"))
+	}
+	for _, required := range []string{tools.PlatformJar, tools.buildTool("aapt2"), tools.buildTool("zipalign")} {
+		if !isFile(required) {
+			return AndroidToolchain{}, fmt.Errorf("%s is missing from the Android SDK", required)
+		}
+	}
+	return tools, nil
+}
+
+func defaultSDK(env Environment) string {
+	switch env.GOOS {
+	case "windows":
+		return filepath.Join(env.Home, "AppData", "Local", "Android", "sdk")
+	case "darwin":
+		return filepath.Join(env.Home, "Library", "Android", "sdk")
+	}
+	return filepath.Join(env.Home, "Android", "Sdk")
+}
+
+// buildTool names a build-tools program. d8 and apksigner are scripts
+// (.bat on Windows); aapt2 and zipalign are executables.
+func (tools AndroidToolchain) buildTool(name string) string {
+	if tools.BuildTools == "" {
+		return ""
+	}
+	if runtime.GOOS == "windows" {
+		if name == "d8" || name == "apksigner" {
+			return filepath.Join(tools.BuildTools, name+".bat")
+		}
+		return filepath.Join(tools.BuildTools, name+".exe")
+	}
+	return filepath.Join(tools.BuildTools, name)
+}
+
+// AndroidTargets are the package targets and their Go target and ABI.
+var AndroidTargets = map[string]struct{ GoTarget, ABI string }{
+	"android-arm64": {"android/arm64", "arm64-v8a"},
+	"android-x64":   {"android/amd64", "x86_64"},
+}
+
+// AndroidApp describes the application to build.
+type AndroidApp struct {
+	ID          string // the application id and Java package, such as dev.ahdcode.app.notes
+	Label       string // the name the launcher shows
+	VersionCode int
+	VersionName string
+	Targets     []string // keys of AndroidTargets, in order
+	Icon        []byte   // a PNG for the launcher; none uses the system default
+	MinSDK      int
+	// Keystore signs the APK. Empty uses the Android debug key
+	// (~/.android/debug.keystore, created by keytool if missing, as the
+	// Android tools do); a debug-signed APK is for testing, not for a store.
+	Keystore, KeystorePassword, KeyAlias, KeyPassword string
+}
+
+// The oldest Android version AhdCode applications run on (Android 6.0).
+const DefaultMinSDK = 23
+
+var (
+	applicationIDPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$`)
+	javaKeywords         = map[string]bool{
+		"abstract": true, "assert": true, "boolean": true, "break": true, "byte": true, "case": true, "catch": true,
+		"char": true, "class": true, "const": true, "continue": true, "default": true, "do": true, "double": true,
+		"else": true, "enum": true, "extends": true, "final": true, "finally": true, "float": true, "for": true,
+		"goto": true, "if": true, "implements": true, "import": true, "instanceof": true, "int": true,
+		"interface": true, "long": true, "native": true, "new": true, "package": true, "private": true,
+		"protected": true, "public": true, "return": true, "short": true, "static": true, "strictfp": true,
+		"super": true, "switch": true, "synchronized": true, "this": true, "throw": true, "throws": true,
+		"transient": true, "try": true, "void": true, "volatile": true, "while": true, "true": true,
+		"false": true, "null": true, "_": true,
+	}
+)
+
+// ValidApplicationID reports whether id can be an application id and Java
+// package: two or more dot-separated Java identifiers, no keywords.
+func ValidApplicationID(id string) bool {
+	if len(id) > 150 || !applicationIDPattern.MatchString(id) {
+		return false
+	}
+	for _, part := range strings.Split(id, ".") {
+		if javaKeywords[part] {
+			return false
+		}
+	}
+	return true
+}
+
+// DefaultApplicationID derives an id from an application name, such as
+// "Ledger App" → dev.ahdcode.app.ledger_app.
+func DefaultApplicationID(name string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(name) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			builder.WriteRune(r)
+		case builder.Len() > 0 && !strings.HasSuffix(builder.String(), "_"):
+			builder.WriteByte('_')
+		}
+	}
+	last := strings.Trim(builder.String(), "_")
+	if last == "" || last[0] >= '0' && last[0] <= '9' || javaKeywords[last] {
+		last = "app_" + last
+	}
+	return "dev.ahdcode.app." + strings.TrimSuffix(last, "_")
+}
+
+// Runner runs a tool and returns its combined output; tests replace it.
+type Runner func(dir string, env []string, name string, args ...string) (string, error)
+
+// ExecRunner runs real programs.
+func ExecRunner(dir string, env []string, name string, args ...string) (string, error) {
+	command := exec.Command(name, args...)
+	command.Dir = dir
+	command.Env = append(os.Environ(), env...)
+	output, err := command.CombinedOutput()
+	return string(output), err
+}
+
+// Binder produces the AAR for a prepared workspace: it runs the binding
+// tool there. The build package provides it, so this package needs no
+// knowledge of how the workspace was made.
+type Binder func(goTargets []string, minSDK int, javaPackage, aarPath string, env []string) (string, error)
+
+// BuildAPK binds the workspace's entry package into an AAR and assembles,
+// aligns and signs an APK at output. work is an empty private folder.
+func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, work, output string) error {
+	if !ValidApplicationID(app.ID) {
+		return fmt.Errorf("%q cannot be an Android application id; use two or more dot-separated names such as dev.ahdcode.app.notes", app.ID)
+	}
+	if len(app.Targets) == 0 {
+		return errors.New("no Android target was given")
+	}
+	var goTargets, abis []string
+	for _, target := range app.Targets {
+		known, ok := AndroidTargets[target]
+		if !ok {
+			return fmt.Errorf("unknown Android target %q", target)
+		}
+		goTargets = append(goTargets, known.GoTarget)
+		abis = append(abis, known.ABI)
+	}
+	if app.MinSDK == 0 {
+		app.MinSDK = DefaultMinSDK
+	}
+	if app.VersionCode <= 0 {
+		app.VersionCode = 1
+	}
+	if app.VersionName == "" {
+		app.VersionName = "1.0"
+	}
+	env := []string{"ANDROID_HOME=" + tools.SDK, "ANDROID_NDK_HOME=" + tools.NDK}
+
+	// 1. The program and the Java glue, as an AAR.
+	aar := filepath.Join(work, "app.aar")
+	if output, err := bind(goTargets, app.MinSDK, app.ID, aar, env); err != nil {
+		return fmt.Errorf("binding the program for Android failed:\n%s", strings.TrimSpace(output))
+	}
+	classesJar, libraries, err := readAAR(aar, abis)
+	if err != nil {
+		return err
+	}
+
+	// 2. Resources and manifest.
+	resources := filepath.Join(work, "res")
+	compiled := filepath.Join(work, "compiled")
+	for _, dir := range []string{resources, compiled} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	manifest := filepath.Join(work, "AndroidManifest.xml")
+	if err := os.WriteFile(manifest, []byte(androidManifest(app, len(app.Icon) > 0)), 0o600); err != nil {
+		return err
+	}
+	link := []string{"link", "-o", filepath.Join(work, "base.apk"), "--manifest", manifest, "-I", tools.PlatformJar,
+		"--min-sdk-version", strconv.Itoa(app.MinSDK), "--target-sdk-version", strconv.Itoa(tools.Platform)}
+	if len(app.Icon) > 0 {
+		iconDir := filepath.Join(resources, "mipmap")
+		if err := os.MkdirAll(iconDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(iconDir, "ic_launcher.png"), app.Icon, 0o600); err != nil {
+			return err
+		}
+		if output, err := run(work, nil, tools.buildTool("aapt2"), "compile", "--dir", resources, "-o", filepath.Join(compiled, "res.zip")); err != nil {
+			return fmt.Errorf("aapt2 could not compile the icon:\n%s", strings.TrimSpace(output))
+		}
+		link = append(link, filepath.Join(compiled, "res.zip"))
+	}
+	if output, err := run(work, nil, tools.buildTool("aapt2"), link...); err != nil {
+		return fmt.Errorf("aapt2 could not link the manifest:\n%s", strings.TrimSpace(output))
+	}
+
+	// 3. The activity, compiled and converted with the binding's classes.
+	sourceFile := filepath.Join(work, "src", filepath.FromSlash(strings.ReplaceAll(app.ID, ".", "/")), "MainActivity.java")
+	if err := os.MkdirAll(filepath.Dir(sourceFile), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(sourceFile, []byte(mainActivity(app.ID)), 0o600); err != nil {
+		return err
+	}
+	jarPath := filepath.Join(work, "classes.jar")
+	if err := os.WriteFile(jarPath, classesJar, 0o600); err != nil {
+		return err
+	}
+	classes := filepath.Join(work, "classes")
+	if err := os.MkdirAll(classes, 0o755); err != nil {
+		return err
+	}
+	if output, err := run(work, nil, tools.Javac, "--release", "11", "-nowarn", "-encoding", "UTF-8",
+		"-cp", tools.PlatformJar+string(os.PathListSeparator)+jarPath, "-d", classes, sourceFile); err != nil {
+		return fmt.Errorf("javac could not compile the activity:\n%s", strings.TrimSpace(output))
+	}
+	classFiles, err := filesUnder(classes, ".class")
+	if err != nil {
+		return err
+	}
+	dex := filepath.Join(work, "dex")
+	if err := os.MkdirAll(dex, 0o755); err != nil {
+		return err
+	}
+	d8 := append([]string{"--release", "--min-api", strconv.Itoa(app.MinSDK), "--lib", tools.PlatformJar, "--output", dex}, classFiles...)
+	if output, err := run(work, nil, tools.buildTool("d8"), append(d8, jarPath)...); err != nil {
+		return fmt.Errorf("d8 could not convert the classes:\n%s", strings.TrimSpace(output))
+	}
+	dexBytes, err := os.ReadFile(filepath.Join(dex, "classes.dex"))
+	if err != nil {
+		return err
+	}
+
+	// 4. The APK: aapt2's output plus code and native libraries, aligned
+	// (native libraries on 16 KiB pages, as Android 15 requires) and signed.
+	unaligned := filepath.Join(work, "unaligned.apk")
+	if err := assembleAPK(filepath.Join(work, "base.apk"), unaligned, dexBytes, libraries); err != nil {
+		return err
+	}
+	aligned := filepath.Join(work, "aligned.apk")
+	if output, err := run(work, nil, tools.buildTool("zipalign"), "-f", "-P", "16", "4", unaligned, aligned); err != nil {
+		return fmt.Errorf("zipalign failed:\n%s", strings.TrimSpace(output))
+	}
+	keystore, storePass, alias, keyPass, err := signingKey(tools, app, run)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		return err
+	}
+	if output, err := run(work, nil, tools.buildTool("apksigner"), "sign", "--ks", keystore,
+		"--ks-pass", "pass:"+storePass, "--ks-key-alias", alias, "--key-pass", "pass:"+keyPass,
+		"--min-sdk-version", strconv.Itoa(app.MinSDK), "--out", output, aligned); err != nil {
+		return fmt.Errorf("apksigner failed:\n%s", strings.TrimSpace(output))
+	}
+	if output, err := run(work, nil, tools.buildTool("apksigner"), "verify", output); err != nil {
+		return fmt.Errorf("the signed APK does not verify:\n%s", strings.TrimSpace(output))
+	}
+	return nil
+}
+
+// readAAR returns the AAR's classes.jar and its native libraries for abis,
+// as APK entry names.
+func readAAR(path string, abis []string) ([]byte, map[string][]byte, error) {
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the binding tool wrote no usable AAR: %v", err)
+	}
+	defer reader.Close()
+	var classes []byte
+	libraries := map[string][]byte{}
+	for _, file := range reader.File {
+		var name string
+		switch {
+		case file.Name == "classes.jar":
+		case strings.HasPrefix(file.Name, "jni/") && strings.HasSuffix(file.Name, ".so"):
+			name = "lib/" + strings.TrimPrefix(file.Name, "jni/")
+		default:
+			continue
+		}
+		stream, err := file.Open()
+		if err != nil {
+			return nil, nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(stream, 512<<20))
+		stream.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		if name == "" {
+			classes = data
+		} else {
+			libraries[name] = data
+		}
+	}
+	if classes == nil {
+		return nil, nil, errors.New("the AAR has no classes.jar")
+	}
+	for _, abi := range abis {
+		if _, ok := libraries["lib/"+abi+"/libgojni.so"]; !ok {
+			return nil, nil, fmt.Errorf("the AAR has no native library for %s", abi)
+		}
+	}
+	return classes, libraries, nil
+}
+
+// assembleAPK copies aapt2's APK and adds classes.dex (compressed) and the
+// native libraries (stored, so the platform maps them from the APK).
+func assembleAPK(base, output string, dex []byte, libraries map[string][]byte) error {
+	reader, err := zip.OpenReader(base)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, file := range reader.File {
+		if err := writer.Copy(file); err != nil {
+			return err
+		}
+	}
+	add := func(name string, method uint16, data []byte) error {
+		header := &zip.FileHeader{Name: name, Method: method}
+		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+		stream, err := writer.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		_, err = stream.Write(data)
+		return err
+	}
+	if err := add("classes.dex", zip.Deflate, dex); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(libraries))
+	for name := range libraries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := add(name, zip.Store, libraries[name]); err != nil {
+			return err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(output, buffer.Bytes(), 0o600)
+}
+
+// signingKey returns the keystore to sign with, creating the standard
+// Android debug key when none was given and none exists yet.
+func signingKey(tools AndroidToolchain, app AndroidApp, run Runner) (keystore, storePass, alias, keyPass string, err error) {
+	if app.Keystore != "" {
+		keyPass = app.KeyPassword
+		if keyPass == "" {
+			keyPass = app.KeystorePassword
+		}
+		return app.Keystore, app.KeystorePassword, app.KeyAlias, keyPass, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("no home folder for the Android debug key: %v", err)
+	}
+	keystore = filepath.Join(home, ".android", "debug.keystore")
+	if !isFile(keystore) {
+		if err := os.MkdirAll(filepath.Dir(keystore), 0o700); err != nil {
+			return "", "", "", "", err
+		}
+		if output, err := run("", nil, tools.Keytool, "-genkeypair", "-keystore", keystore, "-storepass", "android",
+			"-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048",
+			"-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"); err != nil {
+			return "", "", "", "", fmt.Errorf("keytool could not create the Android debug key:\n%s", strings.TrimSpace(output))
+		}
+	}
+	return keystore, "android", "androiddebugkey", "android", nil
+}
+
+func filesUnder(root, suffix string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && strings.HasSuffix(path, suffix) {
+			files = append(files, path)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
+}
+
+func xmlAttribute(text string) string {
+	var builder strings.Builder
+	for _, r := range text {
+		switch r {
+		case '&':
+			builder.WriteString("&amp;")
+		case '<':
+			builder.WriteString("&lt;")
+		case '>':
+			builder.WriteString("&gt;")
+		case '"':
+			builder.WriteString("&quot;")
+		case '\'':
+			builder.WriteString("&apos;")
+		default:
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
+}
+
+// androidManifest declares one full-screen activity. The application asks
+// for no permissions; it keeps its data in its own private storage.
+func androidManifest(app AndroidApp, icon bool) string {
+	iconAttribute := ""
+	if icon {
+		iconAttribute = ` android:icon="@mipmap/ic_launcher"`
+	}
+	return `<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="` + app.ID + `"
+    android:versionCode="` + strconv.Itoa(app.VersionCode) + `"
+    android:versionName="` + xmlAttribute(app.VersionName) + `">
+  <application android:label="` + xmlAttribute(app.Label) + `"` + iconAttribute + `
+      android:hasCode="true" android:allowBackup="false" android:extractNativeLibs="false">
+    <activity android:name=".MainActivity" android:exported="true"
+        android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
+`
+}
+
+// mainActivity shows the program's screens and forwards the platform's
+// lifecycle and back gesture to it. Configuration changes (rotation, a
+// keyboard) do not restart the activity: the program keeps running and its
+// screen is laid out again. The view is kept inside the safe area: the
+// system bars, a display cutout and the on-screen keyboard are applied as
+// padding, so the program never draws or receives taps under them (Android
+// 15 draws every application edge to edge).
+func mainActivity(id string) string {
+	return `package ` + id + `;
+
+import android.app.Activity;
+import android.graphics.Insets;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import ` + id + `.ahdmobile.Ahdmobile;
+import ` + id + `.ahdmobile.EbitenView;
+
+public class MainActivity extends Activity {
+    private EbitenView view;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
+        view = new EbitenView(this);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(view, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            @SuppressWarnings("deprecation")
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                } else {
+                    v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                }
+                return insets.consumeSystemWindowInsets();
+            }
+        });
+        setContentView(root);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        Ahdmobile.onPause();
+        view.suspendGame();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        view.resumeGame();
+        Ahdmobile.onResume();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        Ahdmobile.back();
+    }
+}
+`
+}

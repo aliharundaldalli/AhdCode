@@ -23,7 +23,7 @@ ahdcode check <entry.ahd> [--format text|json]
 ahdcode doctor mobile
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
-                [--inprocess]
+                [--inprocess] [--app-id <id>] [--version-code <n>] [--version-name <text>]
 ahdcode run <entry.ahd> [-- <args>...]
 ahdcode dev [--https [--cert FILE --key FILE]] <entry.ahd>
 ahdcode stop <app.dev|app.run>
@@ -55,7 +55,13 @@ Go, a JDK, the Android SDK (`ANDROID_HOME` or the platform's default folder)
 with platform-tools, a platform and build-tools, the NDK
 (`ANDROID_NDK_HOME` or the newest under the SDK's `ndk` folder), and Xcode on
 macOS. It installs and changes nothing, and exits 1 while the Android
-toolchain is incomplete. Android packaging itself is not available yet.
+toolchain is incomplete.
+
+`package --target android-arm64` (v3.0 development) makes an Android APK
+from a program with a GUI Window or a Graphics Canvas; `android-x64` builds
+for the x86_64 emulator, and `android-arm64,android-x64` puts both in one APK.
+`--app-id` (default `dev.ahdcode.app.<name>`), `--version-code` and
+`--version-name` apply only to Android. See [Mobile](MOBILE.md).
 
 `--inprocess` (experimental, v3.0 development) on `build` and `package` links
 the SQLite engine into the program instead of using the `ahdsqlite` helper

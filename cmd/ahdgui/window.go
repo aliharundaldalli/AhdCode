@@ -23,6 +23,11 @@ const (
 	repeatEvery = 2
 )
 
+// fillScreen makes every Window take the whole screen, whatever its size and
+// resizing mode: a phone's window driver sets it (a Window is a screen
+// there). Desktop drivers leave it false.
+var fillScreen bool
+
 type window struct {
 	session *session
 
@@ -40,6 +45,7 @@ type window struct {
 	lastClick int
 	lastX     int
 	lastY     int
+	touch     touchPointer
 }
 
 func (w *window) Update() error {
@@ -89,20 +95,20 @@ func (w *window) Update() error {
 
 func (w *window) pollMouse() {
 	s := w.session
-	px, py := ebiten.CursorPosition()
-	x, y := int(math.Floor(float64(px)/w.scale)), int(math.Floor(float64(py)/w.scale))
-	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+	pointer := w.touch.read()
+	x, y := int(math.Floor(float64(pointer.x)/w.scale)), int(math.Floor(float64(pointer.y)/w.scale))
+	if pointer.justPressed {
 		double := w.lastClick >= 0 && w.ticks-w.lastClick <= 15 && absInt(x-w.lastX) < 4 && absInt(y-w.lastY) < 4
 		w.lastClick, w.lastX, w.lastY = w.ticks, x, y
 		s.model.pressAt(x, y, double)
 		s.reportSort()
 		s.menuActivated(s.model.takeMenu())
-	} else if ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) {
+	} else if pointer.pressed {
 		s.model.drag(x, y)
 	} else {
 		s.model.hover(x, y)
 	}
-	if inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft) {
+	if pointer.justReleased {
 		s.clicked(s.model.release(x, y))
 	}
 	if kind, id, gx, gy, ok := s.model.takePointer(); ok {
@@ -205,7 +211,7 @@ func absInt(value int) int {
 
 func (w *window) Layout(outsideWidth, outsideHeight int) (int, int) {
 	m := w.session.model
-	if m.isResizable() && outsideWidth > 0 && outsideHeight > 0 {
+	if (fillScreen || m.isResizable()) && outsideWidth > 0 && outsideHeight > 0 {
 		m.resize(outsideWidth, outsideHeight)
 	}
 	m.mu.Lock()

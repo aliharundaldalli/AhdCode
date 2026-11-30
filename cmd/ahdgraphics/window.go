@@ -34,6 +34,7 @@ type window struct {
 	keys       []ebiten.Key
 
 	pointer pointerTracker
+	touch   touchPointer
 }
 
 // windowTPS is how often the window samples the pointer. 60 matches a
@@ -112,16 +113,16 @@ func (w *window) pollInput() {
 	if !ebiten.IsFocused() || s.closed.Load() {
 		return
 	}
-	if s.listenClick.Load() && inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
+	pointer := w.touch.read()
+	if s.listenClick.Load() && pointer.justPressed {
 		m := s.model
-		px, py := ebiten.CursorPosition()
-		x, y := float64(px)/w.scale, float64(py)/w.scale
+		x, y := float64(pointer.x)/w.scale, float64(pointer.y)/w.scale
 		if x >= 0 && y >= 0 && x <= float64(m.width) && y <= float64(m.height) {
 			s.emit(event{Event: "click", X: x - float64(m.width)/2, Y: float64(m.height)/2 - y})
 		}
 	}
 	if s.listenMove.Load() || s.listenDrag.Load() {
-		w.pollPointer()
+		w.pollPointer(pointer)
 	}
 	if s.listenKey.Load() {
 		w.keys = inpututil.AppendJustPressedKeys(w.keys[:0])
@@ -136,14 +137,13 @@ func (w *window) pollInput() {
 // pollPointer reports where the pointer went since the last frame. A drag
 // continues after the pointer leaves the Canvas when the press began inside.
 // One event per frame is the most a program is asked to handle.
-func (w *window) pollPointer() {
+func (w *window) pollPointer(pointer pointerInput) {
 	s, m := w.session, w.session.model
-	px, py := ebiten.CursorPosition()
 	kind, x, y, ok := w.pointer.event(pointerSample{
-		x: px, y: py,
-		pressed:      ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft),
-		justPressed:  inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft),
-		justReleased: inpututil.IsMouseButtonJustReleased(ebiten.MouseButtonLeft),
+		x: pointer.x, y: pointer.y,
+		pressed:      pointer.pressed,
+		justPressed:  pointer.justPressed,
+		justReleased: pointer.justReleased,
 	}, m.width, m.height, w.scale)
 	if !ok {
 		return

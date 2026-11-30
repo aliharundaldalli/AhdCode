@@ -1,0 +1,20 @@
+bring Graphics
+bring Math
+from Graphics bring Canvas
+
+// A full-screen test target: the device test taps the middle of the screen,
+// which is the Canvas's origin.
+canvas: Canvas := Graphics.open(width: 200, height: 200, title: "Canvas test", background: "white")
+canvas.circle(0, 0, 40)
+clicks: Int := 0
+clicked: Function := (x: Real, y: Real) -> Nothing uses [@clicks, @canvas] {
+    clicks = clicks + 1
+    write("click {clicks} x={Math.round(x, 0)} y={Math.round(y, 0)}")
+    if clicks == 2 {
+        canvas.close()
+    }
+}
+canvas.onClick(clicked)
+write("canvas started")
+canvas.wait()
+write("canvas closed")

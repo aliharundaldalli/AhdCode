@@ -1,0 +1,30 @@
+bring GUI
+bring SQLite
+from GUI bring (Window, Container, Label, Button)
+from SQLite bring Database
+
+// Rows are committed one by one; the device test kills the process and
+// starts it again, and the rows must still be there. The database lives in
+// the application's private folder (the working folder on Android).
+db: Database := SQLite.open("notes.db")
+db.execute("CREATE TABLE IF NOT EXISTS notes (body TEXT NOT NULL)")
+count: Int := db.query("SELECT COUNT(*) AS n FROM notes")[0]["n"].int()
+write("rows {count}")
+window: Window := GUI.window(title: "SQLite test", width: 360, height: 300)
+form: Container := window.column()
+add: Button := form.button("Add")
+add.setBackground("#FF00FF")
+status: Label := form.label("rows {count}")
+added: Function := () -> Nothing uses [@db, @count] {
+    status: Global Label
+    db.begin()
+    db.execute("INSERT INTO notes VALUES (?)", [SQLite.fromString("note {count}")])
+    db.commit()
+    count = count + 1
+    status.setText("rows {count}")
+    write("added {count}")
+}
+add.onClick(added)
+window.wait()
+db.close()
+write("closed rows={count}")
