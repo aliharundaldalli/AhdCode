@@ -185,7 +185,7 @@ names under known prefixes. Workspaces build with `-mod=vendor`,
 | 46462856234 | `4706a26` | success overall; macOS exploratory job failed (stderr messages, §8) |
 | 46465948855 | `8b51571` | macOS ARM64 job cancelled by the runner after 15 min (no log); all others success |
 | 46468884214, 46470318459 | `69b4c81`, `11346b5` | all required jobs success; macOS exploratory job failed on stderr messages only (§8) |
-| 46471734155 | `f6ce7aa` | 17 of 18 jobs success, **including both exploratory real-window jobs (macOS and Windows)**; macOS ARM64 packaging was never started: GitHub reported "The job was not acquired by Runner of type hosted" (macOS arm64 capacity), twice. `f6ce7aa` differs from `11346b5` (that job green) only in one test file and this report. Re-run of that job: pending at the time of writing |
+| 46471734155 | `f6ce7aa` | 17 of 18 jobs success, **including both exploratory real-window jobs (macOS and Windows)**; macOS ARM64 packaging was never started: GitHub reported "The job was not acquired by Runner of type hosted" (macOS arm64 capacity), twice. `f6ce7aa` differs from `11346b5` (that job green) only in one test file and this report. Second re-run of that job: **success**; the run is green |
 
 The Xvfb job uploads its screenshots as the `real-window-screenshots`
 artifact.
