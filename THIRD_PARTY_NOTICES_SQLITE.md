@@ -13,6 +13,13 @@ retains its original licenses, and the remainder of that repository is
 distributed under the MIT No Attribution License
 (<https://github.com/ncruces/go-sqlite3-wasm/blob/v5.0.35304/LICENSE>).
 
-The engine is linked into the helper only, not into stdlib-only AhdCode
-generated workspaces. No system `libsqlite3`, `sqlite3` executable, or CGO is
-used.
+By default the engine is linked into the helper only, not into stdlib-only
+AhdCode generated workspaces. A program built with the experimental
+`--inprocess` option links the same engine into the program itself, from the
+exact pinned source embedded in AhdCode (`sqlitevendor`), together with
+`github.com/ncruces/julianday` v1.0.0 (MIT License,
+<https://github.com/ncruces/julianday/blob/v1.0.0/LICENSE>) and
+`golang.org/x/sys` v0.47.0 (BSD 3-Clause License, Copyright 2009 The Go
+Authors, <https://cs.opensource.google/go/x/sys/+/refs/tags/v0.47.0:LICENSE>).
+An application distributed that way carries these notices. No system
+`libsqlite3`, `sqlite3` executable, or CGO is used.

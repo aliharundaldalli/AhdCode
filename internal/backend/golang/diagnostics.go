@@ -30,6 +30,9 @@ const (
 	CodeMissingToolchain = "BCK006"
 	// CodeWorkspaceFailure reports a failing temporary build workspace.
 	CodeWorkspaceFailure = "BCK007"
+	// CodeInProcessUnsupported reports a program built with --inprocess that
+	// uses a module whose implementation still runs only in a helper process.
+	CodeInProcessUnsupported = "BCK008"
 )
 
 func backendError(code, message string, span source.Span, hint string) diagnostics.Diagnostic {

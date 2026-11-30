@@ -12,6 +12,7 @@ bilgisayarda çalışan bir masaüstü uygulamasına dönüştürür.
 ```text
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
+                [--inprocess]
 ```
 
 ```sh
@@ -28,6 +29,7 @@ ahdcode package examples/v2.0/ledger_app/main.ahd --name Ledger --icon ledger.pn
 | `--console` | Yalnızca Windows: masaüstü programı için konsol penceresini koru | konsol yok |
 | `--web` | Gözden geçirilmiş genel varlıkları pakete ekle | kapalı |
 | `--pwa` | PWA varlıklarını ekle ve dosya düzenini denetle. `--web` gerekir | kapalı |
+| `--inprocess` | Deneysel: `ahdsqlite` yerine SQLite'ı programa bağla ([aşağıya](#deneysel-süreç-içi-çalışma-zamanı) bakın) | kapalı |
 
 Manifest dosyası, paket kayıt defteri veya bağımlılık yöneticisi yoktur:
 yapılandırmanın tamamı komut satırıdır.
@@ -187,6 +189,39 @@ işaretler ve Gatekeeper noter onayı olmayan bir uygulamayı açmayı reddeder;
 alıcı ona **Sistem Ayarları › Gizlilik ve Güvenlik** bölümünden bir kez izin
 verebilir. Kendi Developer ID'nizle imzalamak ve noter onayı almak
 `ahdcode package`'ın kapsamı dışındadır.
+
+## Deneysel: süreç içi çalışma zamanı
+
+> v3.0 geliştirmesi. Arayüz henüz değişebilir.
+
+`--inprocess`, hiçbir AhdCode yardımcı süreci başlatmayan bir program derler.
+Android ve iOS hedeflerinin gerektirdiği çalışma modeli budur; telefon
+uygulaması yardımcı çalıştırılabilir dosya başlatamaz. Bugün SQLite'ı
+(`HTTP.persistentSessions` dahil) kapsar:
+
+```sh
+ahdcode build notes.ahd --inprocess
+ahdcode package notes.ahd --name Notes --inprocess
+```
+
+`ahdsqlite`'ın çalıştırdığı SQLite motoru programın içine derlenir ve aynı
+istek protokolüyle bellek içi borular üzerinden kullanılır; sonuçlar, hata
+iletileri ve değer türleri aynıdır. Program kapanırken açık her Database
+kapatılır ve bitmemiş işlem geri alınır; yardımcı da programı bittiğinde
+bunu yapar. Motorun sabitlenmiş kaynağı AhdCode'a gömülüdür ve `-mod=vendor`,
+`GOPROXY=off` ile derlenir; hiçbir şey indirilmez.
+
+| | Yardımcı (varsayılan) | `--inprocess` |
+| --- | --- | --- |
+| Süreçler | program + `ahdsqlite` | yalnızca program |
+| Paket içeriği | program ve `ahdsqlite` | program |
+| Go araç zinciri | Go 1.25 veya üstü | Go 1.26 veya üstü (motor bunu gerektirir) |
+| İlk derleme | daha hızlı | daha yavaş: SQLite motoru programa derlenir |
+
+GUI, Graphics, Plot, Numeric ya da Latex/PDF kullanan bir program hâlâ bu
+yardımcılara ihtiyaç duyar; kullanılmaması istenen bir yardımcıyla
+paketlenmek yerine `BCK008` ile reddedilir. `--inprocess`, `--web` ile
+birlikte kullanılamaz. Varsayılan, yardımcıya dayalı paketleme değişmedi.
 
 ## Hatalar
 

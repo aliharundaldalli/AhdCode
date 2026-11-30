@@ -64,6 +64,10 @@ type Options struct {
 	// manifest, worker and public files. Neither option copies app data.
 	Web bool
 	PWA bool
+	// InProcess links the SQLite engine into the program instead of bundling
+	// the ahdsqlite helper (see build.Options.InProcess). It is experimental
+	// and rejects programs that need any other helper.
+	InProcess bool
 }
 
 // Result describes a finished application.
@@ -145,7 +149,8 @@ func helpersFor(program *golang.GeneratedProgram) []helperSet {
 		// The Plot viewer's Save button uses the GUI helper's save dialog.
 		add(helperSet{name: "ahdgui", override: "AHDCODE_GUI_RUNTIME"})
 	}
-	if program.RequiresSQLite {
+	// A program packaged with --inprocess links the engine instead.
+	if program.RequiresSQLite && !program.LinksSQLiteEngine {
 		add(helperSet{name: "ahdsqlite", override: "AHDCODE_SQLITE_RUNTIME"})
 	}
 	if program.RequiresNumeric {
@@ -250,7 +255,7 @@ func Package(options Options) Result {
 		return fail("unknown target %q; use one of %s", options.Target, targetList())
 	}
 	result.Target = options.Target
-	if options.Target != HostTarget() && options.Helpers == "" {
+	if options.Target != HostTarget() && options.Helpers == "" && !options.InProcess {
 		return fail("packaging for %s needs --helpers with the %s helpers, such as the libexec/ahdcode folder of an AhdCode %s download; this installation's helpers run only on %s",
 			options.Target, options.Target, options.Target, HostTarget())
 	}
@@ -266,6 +271,14 @@ func Package(options Options) Result {
 		return result
 	}
 	program := compiled.Program
+	if options.InProcess {
+		linked, failures := build.ConfigureInProcess(program)
+		if len(failures) != 0 {
+			result.Diagnostics = append(result.Diagnostics, failures...)
+			return result
+		}
+		program = linked
+	}
 	sets := helpersFor(program)
 	sources := map[string]string{}
 	for _, set := range sets {

@@ -18,10 +18,11 @@ ahdcode migrate new <name> [--dir <directory>]
 ahdcode migrate status --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate up --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate down --db <file> [--dir <directory>] [--steps <n>] [--driver sqlite]
-ahdcode build <entry.ahd> [-o <output>]
+ahdcode build <entry.ahd> [-o <output>] [--inprocess]
 ahdcode check <entry.ahd> [--format text|json]
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
+                [--inprocess]
 ahdcode run <entry.ahd> [-- <args>...]
 ahdcode dev [--https [--cert FILE --key FILE]] <entry.ahd>
 ahdcode stop <app.dev|app.run>
@@ -47,6 +48,12 @@ snapshot for this version. Those files are not runtime. Next:
 module: a macOS `.app`, or a Windows or Linux folder and archive, holding the
 compiled program and only the AhdCode helpers it uses, so it runs without
 AhdCode installed. See [Packaging](PACKAGING.md).
+
+`--inprocess` (experimental, v3.0 development) on `build` and `package` links
+the SQLite engine into the program instead of using the `ahdsqlite` helper
+process. A program that uses a module which still needs a helper (GUI,
+Graphics, Plot, Numeric, Latex/PDF) is rejected with `BCK008`. See
+[Packaging](PACKAGING.md#experimental-in-process-runtime).
 
 `run` compiles through the normal frontend and Go backend, then executes the
 native result. Arguments after the entry (optionally after `--`) are forwarded

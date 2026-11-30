@@ -18,10 +18,11 @@ ahdcode migrate new <name> [--dir <directory>]
 ahdcode migrate status --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate up --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate down --db <file> [--dir <directory>] [--steps <n>] [--driver sqlite]
-ahdcode build <entry.ahd> [-o <output>]
+ahdcode build <entry.ahd> [-o <output>] [--inprocess]
 ahdcode check <entry.ahd> [--format text|json]
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
+                [--inprocess]
 ahdcode run <entry.ahd> [-- <args>...]
 ahdcode dev [--https [--cert FILE --key FILE]] <entry.ahd>
 ahdcode stop <app.dev|app.run>
@@ -48,6 +49,12 @@ uygulaması yapar: derlenmiş programı ve yalnızca kullandığı AhdCode
 yardımcılarını içeren bir macOS `.app`'i ya da bir Windows veya Linux klasörü
 ve arşivi; böylece AhdCode kurulu olmadan çalışır. Bkz.
 [Paketleme](PACKAGING_TR.md).
+
+`build` ve `package` için `--inprocess` (deneysel, v3.0 geliştirmesi), SQLite
+motorunu `ahdsqlite` yardımcı süreci yerine programın içine bağlar. Hâlâ
+yardımcı gerektiren bir modül (GUI, Graphics, Plot, Numeric, Latex/PDF)
+kullanan program `BCK008` ile reddedilir. Bkz.
+[Paketleme](PACKAGING_TR.md#deneysel-süreç-içi-çalışma-zamanı).
 
 `run`, normal önyüz (frontend) ve Go arkayüzünden (backend) derler, ardından
 yerel (native) sonucu çalıştırır. Giriş dosyasından sonraki argümanlar

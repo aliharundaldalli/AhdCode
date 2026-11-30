@@ -45,6 +45,10 @@ type GeneratedProgram struct {
 	// RequiresBcrypt reports that the program calls Security.bcryptHash or
 	// Security.bcryptVerify, so its workspace needs the vendored bcrypt source.
 	RequiresBcrypt bool
+	// LinksSQLiteEngine reports that the SQLite engine is linked into the
+	// program (`ahdcode build --inprocess`) instead of running in the
+	// ahdsqlite helper, so its workspace needs the vendored engine graph.
+	LinksSQLiteEngine bool
 }
 
 const (

@@ -12,6 +12,7 @@ runs on a computer without AhdCode installed.
 ```text
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
+                [--inprocess]
 ```
 
 ```sh
@@ -28,6 +29,7 @@ ahdcode package examples/v2.0/ledger_app/main.ahd --name Ledger --icon ledger.pn
 | `--console` | Windows only: keep a console window for a desktop program | no console |
 | `--web` | Include the project's reviewed public assets | off |
 | `--pwa` | Include the PWA assets and check their layout. Requires `--web` | off |
+| `--inprocess` | Experimental: link SQLite into the program instead of bundling `ahdsqlite` (see [below](#experimental-in-process-runtime)) | off |
 
 There is no manifest file, package registry, or dependency manager: the
 command line is the whole configuration.
@@ -194,9 +196,44 @@ notarized; the receiver can allow it once from **System Settings › Privacy &
 Security**. Signing and notarizing with your own Developer ID is outside
 `ahdcode package`.
 
+## Experimental: in-process runtime
+
+> v3.0 development. The interface may still change.
+
+`--inprocess` builds a program that never starts an AhdCode helper process.
+This is the runtime model the Android and iOS targets need, because a phone
+application cannot launch helper executables. Today it covers SQLite,
+including `HTTP.persistentSessions`:
+
+```sh
+ahdcode build notes.ahd --inprocess
+ahdcode package notes.ahd --name Notes --inprocess
+```
+
+The SQLite engine that `ahdsqlite` runs is compiled into the program itself
+and reached through in-memory pipes with the same request protocol, so
+results, error messages and value kinds are identical. At program exit every
+open Database is closed and an unfinished transaction is rolled back, as the
+helper does when its program ends. The engine's pinned source is embedded in
+AhdCode and built with `-mod=vendor` and `GOPROXY=off`; nothing is
+downloaded.
+
+| | Helper (default) | `--inprocess` |
+| --- | --- | --- |
+| Processes | program + `ahdsqlite` | program only |
+| Package contents | program and `ahdsqlite` | program |
+| Go toolchain | Go 1.25 or later | Go 1.26 or later (the engine requires it) |
+| First build | faster | slower: the SQLite engine is compiled into the program |
+
+A program that uses GUI, Graphics, Plot, Numeric, or Latex/PDF still needs
+their helpers and is rejected with `BCK008` instead of being packaged with a
+helper it was asked not to use. `--inprocess` cannot be combined with
+`--web`. The default, helper-based packaging is unchanged.
+
 ## Errors
 
 A packaging problem is reported with the code `PKG001` and nothing is
 written: an invalid name or icon, an unknown target, a missing helper, a
 cross-platform target without `--helpers`, a folder in the way, or a failed
-leak check. Compile errors in the program are reported as for `ahdcode build`.
+leak check. Compile errors in the program are reported as for `ahdcode build`,
+including `BCK008` for a module `--inprocess` cannot link yet.

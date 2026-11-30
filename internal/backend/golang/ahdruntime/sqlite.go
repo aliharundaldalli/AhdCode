@@ -7,6 +7,11 @@ package ahdruntime
 // helper, which this client drives over a long-lived JSON session, the same
 // way the Numeric and Plot modules delegate to ahdnumeric and ahdplot.
 //
+// A program built with `ahdcode build --inprocess` links that same engine
+// (internal/sqliteengine) and sets ahdSQLiteInProcess. The client then speaks
+// the identical JSON session over in-memory pipes and never starts a process,
+// which is what mobile platforms require.
+//
 // Every AhdCode Database is one logical SQLite connection inside that helper,
 // addressed by a handle. A SQLiteValue is one storage-class value encoded as
 // canonical text: a kind byte ('N', 'I', 'R', or 'S') followed by the payload.
@@ -25,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AhdSQLiteRuntimeHint is the installation directory recorded at build time
@@ -71,14 +77,28 @@ const (
 // first SQLite.open and exits when this process closes its input.
 type ahdSQLiteHelper struct {
 	mutex   sync.Mutex
+	started bool
 	command *exec.Cmd
 	stdin   io.WriteCloser
 	encoder *json.Encoder
 	decoder *json.Decoder
 	failure error
+	// engineDone is closed when the in-process engine's session has ended
+	// and closed every connection; nil for a helper process.
+	engineDone chan struct{}
 }
 
 var ahdSQLiteSession ahdSQLiteHelper
+
+// ahdSQLiteInProcess is the SQLite engine's Serve function when the engine is
+// linked into this program (`ahdcode build --inprocess`), and nil otherwise.
+var ahdSQLiteInProcess func(input io.Reader, output io.Writer)
+
+// ahdSQLiteEngineCloseWait bounds how long program exit waits for the
+// in-process engine to close its connections.
+const ahdSQLiteEngineCloseWait = 10 * time.Second
+
+func init() { AhdOnExit(ahdSQLiteCloseInProcess) }
 
 func ahdSQLiteDiscoverRuntime() (string, error) {
 	name := "ahdsqlite"
@@ -122,7 +142,65 @@ func ahdSQLiteDiscoverRuntime() (string, error) {
 	return "", errors.New("the SQLite helper (ahdsqlite) was not found; set AHDCODE_SQLITE_RUNTIME or reinstall AhdCode with the bundled SQLite helper")
 }
 
+// startInProcess connects the client to the linked engine through two
+// in-memory pipes. The engine runs on its own goroutine for the life of the
+// program, exactly as the helper process would. If the engine ever stops, both
+// pipes close and the client reports the same permanent failure a dead helper
+// produces, instead of hanging or taking the program down.
+func (helper *ahdSQLiteHelper) startInProcess(serve func(io.Reader, io.Writer)) {
+	requestReader, requestWriter := io.Pipe()
+	responseReader, responseWriter := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() {
+			stopped := errors.New("the in-process SQLite engine stopped")
+			if recovered := recover(); recovered != nil {
+				stopped = fmt.Errorf("the in-process SQLite engine failed: %v", recovered)
+			}
+			_ = requestReader.CloseWithError(stopped)
+			_ = responseWriter.CloseWithError(stopped)
+		}()
+		serve(requestReader, responseWriter)
+	}()
+	helper.started = true
+	helper.engineDone = done
+	helper.stdin = requestWriter
+	helper.encoder = json.NewEncoder(requestWriter)
+	helper.encoder.SetEscapeHTML(false)
+	helper.decoder = json.NewDecoder(bufio.NewReader(responseReader))
+}
+
+// ahdSQLiteCloseInProcess ends the in-process engine's session at program
+// exit, so every connection is closed (and an open transaction rolled back)
+// before the process ends. That is what the helper does when the program's
+// end closes its input. A helper process needs nothing here.
+func ahdSQLiteCloseInProcess() {
+	helper := &ahdSQLiteSession
+	helper.mutex.Lock()
+	done := helper.engineDone
+	if done != nil && helper.stdin != nil {
+		_ = helper.stdin.Close()
+		helper.stdin = nil
+		if helper.failure == nil {
+			helper.failure = errors.New("the program is exiting; its SQLite connections are closed")
+		}
+	}
+	helper.mutex.Unlock()
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(ahdSQLiteEngineCloseWait):
+	}
+}
+
 func (helper *ahdSQLiteHelper) start() error {
+	if ahdSQLiteInProcess != nil {
+		helper.startInProcess(ahdSQLiteInProcess)
+		return nil
+	}
 	path, err := ahdSQLiteDiscoverRuntime()
 	if err != nil {
 		return err
@@ -140,6 +218,7 @@ func (helper *ahdSQLiteHelper) start() error {
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("could not start the SQLite helper: %v", err)
 	}
+	helper.started = true
 	helper.command = command
 	helper.stdin = stdin
 	helper.encoder = json.NewEncoder(stdin)
@@ -157,24 +236,32 @@ func (helper *ahdSQLiteHelper) call(request ahdSQLiteRequest) (ahdSQLiteResponse
 	if helper.failure != nil {
 		return ahdSQLiteResponse{}, helper.failure
 	}
-	if helper.command == nil {
+	if !helper.started {
 		if err := helper.start(); err != nil {
 			return ahdSQLiteResponse{}, err
 		}
 	}
 	if err := helper.encoder.Encode(request); err != nil {
-		helper.failure = errors.New("the SQLite helper (ahdsqlite) stopped accepting requests: " + err.Error())
+		helper.failure = errors.New(helper.name() + " stopped accepting requests: " + err.Error())
 		return ahdSQLiteResponse{}, helper.failure
 	}
 	var response ahdSQLiteResponse
 	if err := helper.decoder.Decode(&response); err != nil {
-		helper.failure = errors.New("the SQLite helper (ahdsqlite) exited unexpectedly; every Database it held is lost")
+		helper.failure = errors.New(helper.name() + " exited unexpectedly; every Database it held is lost")
 		return ahdSQLiteResponse{}, helper.failure
 	}
 	if response.Error != "" {
 		return ahdSQLiteResponse{}, errors.New(response.Error)
 	}
 	return response, nil
+}
+
+// name is how failures refer to the engine.
+func (helper *ahdSQLiteHelper) name() string {
+	if helper.engineDone != nil {
+		return "the in-process SQLite engine"
+	}
+	return "the SQLite helper (ahdsqlite)"
 }
 
 func ahdSQLiteHelperFailed() bool {

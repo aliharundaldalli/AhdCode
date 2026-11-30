@@ -47,10 +47,12 @@ usage:
                                              apply pending SQLite migrations
   ahdcode migrate down --db <file> [--steps <n>] [--dir <dir>]
                                              roll back applied migrations that have a down script
-  ahdcode build <entry.ahd> [-o <output>]    compile to a native executable
+  ahdcode build <entry.ahd> [-o <output>] [--inprocess]
+                                             compile to a native executable
   ahdcode check <entry.ahd> [--format text|json]  check source without building
   ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                   [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
+                  [--inprocess]
                                              make a desktop or Web application package
   ahdcode run   <entry.ahd> [-- <args>...]   compile and run
   ahdcode dev   [--https [--cert FILE --key FILE]] <entry.ahd>
@@ -185,8 +187,11 @@ func isInteractive(input io.Reader) bool {
 
 func runBuild(arguments []string, outputWriter, errorOutput io.Writer) int {
 	entry, output := "", ""
+	var options build.Options
 	for index := 0; index < len(arguments); index++ {
 		switch arguments[index] {
+		case "--inprocess":
+			options.InProcess = true
 		case "-o", "--output":
 			if index+1 >= len(arguments) {
 				fmt.Fprintln(errorOutput, "ahdcode build: -o requires an output path")
@@ -210,7 +215,7 @@ func runBuild(arguments []string, outputWriter, errorOutput io.Writer) int {
 		fmt.Fprint(errorOutput, usage)
 		return 2
 	}
-	path, result := build.BuildProgram(entry, output)
+	path, result := build.BuildProgramWith(entry, output, options)
 	reportTo(errorOutput, result)
 	if result.HasErrors() {
 		return 1
@@ -227,6 +232,10 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 		argument := arguments[index]
 		if argument == "--console" {
 			options.Console = true
+			continue
+		}
+		if argument == "--inprocess" {
+			options.InProcess = true
 			continue
 		}
 		if argument == "--web" || argument == "--pwa" {
@@ -258,6 +267,10 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 	}
 	if options.Entry == "" {
 		fmt.Fprint(errorOutput, usage)
+		return 2
+	}
+	if options.InProcess && options.Web {
+		fmt.Fprintln(errorOutput, "ahdcode package: --inprocess cannot be combined with --web")
 		return 2
 	}
 	if options.PWA && !options.Web {

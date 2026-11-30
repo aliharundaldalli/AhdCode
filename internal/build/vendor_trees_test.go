@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	backend "ahdcode/internal/backend/golang"
 	"ahdcode/internal/backend/golang/ahdruntime/bcryptvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/codesvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/mysqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/postgresqlvendor"
+	"ahdcode/internal/backend/golang/ahdruntime/sqlitevendor"
 	"ahdcode/internal/backend/golang/ahdruntime/websocketvendor"
 )
 
@@ -30,7 +32,21 @@ func embeddedTrees() []embeddedTree {
 		{"websocket", websocketvendor.Vendor, websocketvendor.Requires, websocketvendor.GoSum},
 		{"postgresql", postgresqlvendor.Vendor, postgresqlvendor.Requires, postgresqlvendor.GoSum},
 		{"bcrypt", bcryptvendor.Vendor, bcryptvendor.Requires, bcryptvendor.GoSum},
+		{"sqlite", sqliteVendorFS(), sqlitevendor.Requires, sqlitevendor.GoSum},
 	}
+}
+
+// sqliteVendorFS presents the archived SQLite tree like the embedded ones.
+func sqliteVendorFS() fs.ReadFileFS {
+	files, err := sqlitevendor.Files()
+	if err != nil {
+		panic(err)
+	}
+	tree := fstest.MapFS{}
+	for name, content := range files {
+		tree[name] = &fstest.MapFile{Data: content, Mode: 0o644}
+	}
+	return tree
 }
 
 // Every embedded tree is self-consistent -- each module in modules.txt has a
@@ -91,12 +107,14 @@ import (
 	_ "github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/pgtype"
 	_ "github.com/jackc/pgx/v5/pgxpool"
+	_ "github.com/ncruces/go-sqlite3"
 	_ "golang.org/x/crypto/bcrypt"
 )
 
 func main() { fmt.Println("offline") }
 `}},
 		RequiresMySQL: true, RequiresCodes: true, RequiresWebSocket: true, RequiresPostgreSQL: true, RequiresBcrypt: true,
+		LinksSQLiteEngine: true,
 	}
 	workspace, diagnostics := NewWorkspace(program)
 	if len(diagnostics) != 0 {
@@ -152,5 +170,32 @@ func TestVendorTreesFollowProgramRequirements(t *testing.T) {
 			}
 		}
 		workspace.Close()
+	}
+}
+
+// The archived SQLite tree pins exactly the versions AhdCode's own go.mod
+// uses for the ahdsqlite helper, so the in-process engine is the same engine.
+func TestSQLiteVendorMatchesTheMainModule(t *testing.T) {
+	goMod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, requirement := range sqlitevendor.Requires {
+		pinned := strings.TrimSuffix(requirement, " // indirect")
+		if !strings.Contains(string(goMod), "\t"+pinned+"\n") && !strings.Contains(string(goMod), "\t"+pinned+" // indirect\n") {
+			t.Fatalf("go.mod does not pin %q", pinned)
+		}
+	}
+	files, err := sqlitevendor.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range files {
+		if !strings.HasPrefix(name, "vendor/") || strings.Contains(name, "..") {
+			t.Fatalf("unexpected archive entry %q", name)
+		}
+	}
+	if _, ok := files["vendor/github.com/ncruces/go-sqlite3/conn.go"]; !ok {
+		t.Fatal("the archive lacks the go-sqlite3 package")
 	}
 }

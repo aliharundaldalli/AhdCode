@@ -16,6 +16,7 @@ import (
 	"ahdcode/internal/backend/golang/ahdruntime/codesvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/mysqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/postgresqlvendor"
+	"ahdcode/internal/backend/golang/ahdruntime/sqlitevendor"
 	"ahdcode/internal/backend/golang/ahdruntime/websocketvendor"
 	"ahdcode/internal/diagnostics"
 	"ahdcode/internal/framework"
@@ -151,7 +152,18 @@ func NewWorkspace(program *backend.GeneratedProgram) (*Workspace, []diagnostics.
 		}
 	}
 	for _, file := range program.Files {
-		if err := os.WriteFile(filepath.Join(directory, file.Name), []byte(file.Content), 0o600); err != nil {
+		// A name is compiler-chosen; one with a directory (the in-process
+		// engine's packages) must still stay inside the workspace.
+		if !fs.ValidPath(file.Name) {
+			workspace.Close()
+			return nil, []diagnostics.Diagnostic{workspaceFailure("generated source has an invalid name " + strconv.Quote(file.Name))}
+		}
+		target := filepath.Join(directory, filepath.FromSlash(file.Name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			workspace.Close()
+			return nil, []diagnostics.Diagnostic{workspaceFailure("could not write generated source " + file.Name + ": " + err.Error())}
+		}
+		if err := os.WriteFile(target, []byte(file.Content), 0o600); err != nil {
 			workspace.Close()
 			return nil, []diagnostics.Diagnostic{workspaceFailure("could not write generated source " + file.Name + ": " + err.Error())}
 		}
@@ -202,7 +214,10 @@ func (workspace *Workspace) Close() {
 
 // vendorTree is one pinned dependency tree embedded in the ahdcode binary.
 type vendorTree struct {
-	files    fs.ReadFileFS
+	files fs.ReadFileFS
+	// archived, when set, supplies the tree's files instead of files: the
+	// SQLite engine graph is embedded as one compressed archive.
+	archived func() (map[string][]byte, error)
 	requires []string
 	sum      string
 }
@@ -229,6 +244,9 @@ func workspaceVendorTrees(program *backend.GeneratedProgram) []vendorTree {
 	}
 	if program != nil && program.RequiresBcrypt {
 		trees = append(trees, vendorTree{files: bcryptvendor.Vendor, requires: bcryptvendor.Requires, sum: bcryptvendor.GoSum})
+	}
+	if program != nil && program.LinksSQLiteEngine {
+		trees = append(trees, vendorTree{archived: sqlitevendor.Files, requires: sqlitevendor.Requires, sum: sqlitevendor.GoSum})
 	}
 	return trees
 }
@@ -262,6 +280,31 @@ func composedGoSum(trees []vendorTree) string {
 func writeVendorTrees(directory string, trees []vendorTree) error {
 	var sections []string
 	for _, tree := range trees {
+		if tree.archived != nil {
+			files, err := tree.archived()
+			if err != nil {
+				return err
+			}
+			names := make([]string, 0, len(files))
+			for name := range files {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				if name == "vendor/modules.txt" {
+					sections = append(sections, vendorModuleSections(string(files[name]))...)
+					continue
+				}
+				target := filepath.Join(directory, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(target, files[name], 0o600); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		err := fs.WalkDir(tree.files, "vendor", func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -407,6 +450,11 @@ func DefaultOutputPath(entryPath string) string {
 // BuildProgram compiles one entry module into a native executable at
 // outputPath. An empty outputPath uses the conventional default.
 func BuildProgram(entryPath, outputPath string) (string, Result) {
+	return BuildProgramWith(entryPath, outputPath, Options{})
+}
+
+// BuildProgramWith is BuildProgram with explicit Options.
+func BuildProgramWith(entryPath, outputPath string, options Options) (string, Result) {
 	result := Compile(entryPath)
 	if result.HasErrors() || result.Program == nil {
 		return "", result
@@ -417,6 +465,14 @@ func BuildProgram(entryPath, outputPath string) (string, Result) {
 	// An explicit -o is honoured, but still has to name something this platform
 	// can actually launch.
 	outputPath = ExecutablePath(outputPath)
+	if options.InProcess {
+		program, failures := ConfigureInProcess(result.Program)
+		if len(failures) != 0 {
+			result.Diagnostics = append(result.Diagnostics, failures...)
+			return "", result
+		}
+		result.Program = program
+	}
 	result.Program = configureLatexRuntime(result.Program)
 	result.Program = configurePlotRuntime(result.Program)
 	result.Program = configureNumericRuntime(result.Program)
@@ -630,7 +686,8 @@ func configureNumericRuntime(program *backend.GeneratedProgram) *backend.Generat
 // The runtime still validates the helper exists and raises SQLiteError if it
 // is missing at run time.
 func configureSQLiteRuntime(program *backend.GeneratedProgram) *backend.GeneratedProgram {
-	if program == nil || !program.RequiresSQLite {
+	// A linked engine needs no helper, so no installation path is recorded.
+	if program == nil || !program.RequiresSQLite || program.LinksSQLiteEngine {
 		return program
 	}
 	root := findHelperRuntimeRoot("ahdsqlite", "AHDCODE_SQLITE_RUNTIME")

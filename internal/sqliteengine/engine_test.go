@@ -1,4 +1,4 @@
-package main
+package sqliteengine
 
 import (
 	"bytes"
@@ -368,7 +368,7 @@ func TestServeSpeaksOneJSONLinePerRequest(t *testing.T) {
 		}
 	}
 	var output bytes.Buffer
-	serve(&input, &output)
+	Serve(&input, &output)
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
 	if len(lines) != len(requests) {
 		t.Fatalf("received %d response lines for %d requests:\n%s", len(lines), len(requests), output.String())
@@ -395,7 +395,7 @@ func TestServeSpeaksOneJSONLinePerRequest(t *testing.T) {
 	}
 	// Malformed input is answered and ends the session without panicking.
 	output.Reset()
-	serve(strings.NewReader("{not json"), &output)
+	Serve(strings.NewReader("{not json"), &output)
 	if !strings.Contains(output.String(), "malformed SQLite helper request") {
 		t.Fatalf("malformed input response %q", output.String())
 	}

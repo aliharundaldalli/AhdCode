@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [ main, v2.12-dev, 'release/v2.12.0-rc1' ]
+    branches: [ main, v2.12-dev, 'release/v2.12.0-rc1', 'feature/v3.0-mobile' ]
   pull_request:
     branches: [ main ]
 
