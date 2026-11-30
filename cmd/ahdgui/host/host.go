@@ -156,6 +156,13 @@ var (
 	startOnce   sync.Once
 	programDone atomic.Bool
 	running     atomic.Bool
+	// hidden is set while the host itself keeps the window hidden. The
+	// window's first appearance is Ebitengine's: it keeps a new window
+	// hidden until a frame is ready to present (on macOS forcing it visible
+	// earlier made the system log failed Metal drawable allocations). So the
+	// host only hides a shown window and shows again a window it hid. Only
+	// the loop goroutine uses it.
+	hidden bool
 )
 
 // Main runs program on a new goroutine and keeps the calling goroutine, the
@@ -231,9 +238,15 @@ func (loop) Update() error {
 	if stop {
 		return ebiten.Termination
 	}
-	if ebiten.IsWindowVisible() != visible {
-		tracef("window visible=%v", visible)
-		ebiten.SetWindowVisible(visible)
+	switch {
+	case !visible && !hidden && ebiten.IsWindowVisible():
+		tracef("window hidden")
+		ebiten.SetWindowVisible(false)
+		hidden = true
+	case visible && hidden:
+		tracef("window shown again")
+		ebiten.SetWindowVisible(true)
+		hidden = false
 	}
 	if top == nil {
 		return nil
