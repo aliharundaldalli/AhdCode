@@ -187,7 +187,7 @@ func paintCanvas(img *image.RGBA, face font.Face, f frame, w *widget, box image.
 		paintCircle(img, box, cx, cy, rx, ry, command.strokeWidth*f.scale, command.stroke, command.fill, command.hasFill)
 	case "text":
 		px, py := canvasPixel(w, box, command.x, command.y)
-		sized := faceAt(f.scale * command.strokeWidth / fontSize)
+		sized := f.model.fonts.face(f.scale * command.strokeWidth / fontSize)
 		drawer := font.Drawer{Dst: img, Src: image.NewUniform(command.stroke), Face: sized, Dot: fixed.P(px, py)}
 		drawer.DrawString(command.text)
 		_ = face

@@ -7,7 +7,8 @@ import (
 // Key names are the same normalized names AhdCode programs see in
 // Window.onKey and Graphics' Canvas.onKey. Letters and digits name the
 // physical key by its US-layout label, whatever the active keyboard layout.
-// Keep this table identical to cmd/ahdgraphics/events.go.
+// Keep this table identical to cmd/ahdgraphics/events.go, and its names
+// identical to keyNameList (keynames.go).
 var keyNames = map[ebiten.Key]string{
 	ebiten.KeyArrowUp: "ArrowUp", ebiten.KeyArrowDown: "ArrowDown",
 	ebiten.KeyArrowLeft: "ArrowLeft", ebiten.KeyArrowRight: "ArrowRight",
@@ -25,13 +26,4 @@ func init() {
 	for offset := 0; offset < 10; offset++ {
 		keyNames[ebiten.KeyDigit0+ebiten.Key(offset)] = string(rune('0' + offset))
 	}
-}
-
-func keyNameKnown(name string) bool {
-	for _, known := range keyNames {
-		if known == name {
-			return true
-		}
-	}
-	return false
 }

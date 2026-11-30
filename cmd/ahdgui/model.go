@@ -251,6 +251,8 @@ type model struct {
 	// is visible, on the same frame tick that blinks the caret.
 	phase   int
 	measure func(text string) int
+	// fonts are this Window's own faces; see fontCache.
+	fonts *fontCache
 	// background is the Window's color; nil keeps the default.
 	background *color.NRGBA
 	// resizable lets the user resize the window.
@@ -304,8 +306,14 @@ type model struct {
 	pointerReady       bool
 }
 
+// newModel makes an empty Window model. A nil measure measures text with
+// the model's own fonts, as a real Window does; tests pass a fixed measure.
 func newModel(title string, width, height int, measure func(string) int) *model {
-	return &model{title: title, width: width, height: height, widgets: map[int64]*widget{}, measure: measure, dirty: true, scale: 1,
+	fonts := newFontCache()
+	if measure == nil {
+		measure = fonts.measureText
+	}
+	return &model{title: title, width: width, height: height, widgets: map[int64]*widget{}, measure: measure, fonts: fonts, dirty: true, scale: 1,
 		menus: map[int64]*menuNode{}, shortcuts: map[string]int64{}}
 }
 

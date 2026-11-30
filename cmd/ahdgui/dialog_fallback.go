@@ -48,7 +48,7 @@ type dialogController struct {
 // session writes nowhere: its events go straight to the controller.
 func newDialogController(req dialogRequest, start string) (*dialogController, error) {
 	s := &session{
-		model:      newModel(dialogTitle(req), 560, 420, measureText),
+		model:      newModel(dialogTitle(req), 560, 420, nil),
 		in:         bufio.NewReader(strings.NewReader("")),
 		out:        bufio.NewWriter(io.Discard),
 		windowGone: make(chan struct{}),

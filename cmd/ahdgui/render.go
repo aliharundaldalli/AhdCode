@@ -60,15 +60,25 @@ func pressedShade(chosen *color.NRGBA) color.Color {
 	return color.NRGBA{uint8(uint16(c.R) * 85 / 100), uint8(uint16(c.G) * 85 / 100), uint8(uint16(c.B) * 85 / 100), c.A}
 }
 
+// parsedFont is the embedded Go Regular font, parsed once. A parsed font is
+// read-only and may be shared; the faces made from it may not.
 var (
 	fontOnce   sync.Once
 	parsedFont *opentype.Font
-	faces      = map[float64]font.Face{}
-	facesMu    sync.Mutex
 )
 
-// faceAt returns the Go Regular face for one scale factor.
-func faceAt(scale float64) font.Face {
+// fontCache holds one Window's faces, one per scale factor. An x/image face
+// is not safe for concurrent use, and a process may hold several Windows
+// (a program built in-process runs every Window in one process), so each
+// model has its own cache and uses it only under its own lock.
+type fontCache struct {
+	faces map[float64]font.Face
+}
+
+func newFontCache() *fontCache { return &fontCache{faces: map[float64]font.Face{}} }
+
+// face returns the Go Regular face for one scale factor.
+func (c *fontCache) face(scale float64) font.Face {
 	fontOnce.Do(func() {
 		parsed, err := opentype.Parse(goregular.TTF)
 		if err != nil {
@@ -76,16 +86,14 @@ func faceAt(scale float64) font.Face {
 		}
 		parsedFont = parsed
 	})
-	facesMu.Lock()
-	defer facesMu.Unlock()
-	if face, ok := faces[scale]; ok {
+	if face, ok := c.faces[scale]; ok {
 		return face
 	}
 	face, err := opentype.NewFace(parsedFont, &opentype.FaceOptions{Size: fontSize * scale, DPI: 72, Hinting: font.HintingFull})
 	if err != nil {
 		panic("the embedded Go Regular font has no face")
 	}
-	faces[scale] = face
+	c.faces[scale] = face
 	return face
 }
 
@@ -97,10 +105,10 @@ var measureScales = []float64{1, 1.5, 2, 3}
 // measureText is a text's width in logical pixels: the widest it renders at
 // any supported display scale, so layout is the same on every display and no
 // glyph is clipped.
-func measureText(text string) int {
+func (c *fontCache) measureText(text string) int {
 	width := 0
 	for _, scale := range measureScales {
-		width = max(width, int(math.Ceil(float64(font.MeasureString(faceAt(scale), text).Ceil())/scale)))
+		width = max(width, int(math.Ceil(float64(font.MeasureString(c.face(scale), text).Ceil())/scale)))
 	}
 	return width
 }
@@ -122,7 +130,7 @@ func render(f frame) *image.RGBA {
 	}
 	m.scale = s
 	m.layout()
-	face := faceAt(s)
+	face := m.fonts.face(s)
 	for _, id := range m.order {
 		if !m.shown(id) || !m.tabShown(id) {
 			continue
@@ -217,7 +225,7 @@ func drawWidget(img *image.RGBA, face font.Face, f frame, w *widget) {
 			m.drawWrappedLabel(img, s, box, w, foreground)
 			break
 		}
-		labelFace := faceAt(s * labelScale(w.labelSize))
+		labelFace := f.model.fonts.face(s * labelScale(w.labelSize))
 		text(img, labelFace, box, box.Min.X, box, string(w.text), foreground)
 		if w.bold {
 			text(img, labelFace, box, box.Min.X+max(1, int(math.Round(s))), box, string(w.text), foreground)

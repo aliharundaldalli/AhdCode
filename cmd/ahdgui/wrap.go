@@ -288,7 +288,7 @@ func breakWord(measure func(string) int, word, size string, bold bool, wrapWidth
 // when those lines fit, so a lower measured line is not dropped.
 func (m *model) drawWrappedLabel(img *image.RGBA, scale float64, box image.Rectangle, w *widget, foreground color.Color) {
 	lines := m.wrappedLines(w)
-	face := faceAt(scale * labelScale(w.labelSize))
+	face := m.fonts.face(scale * labelScale(w.labelSize))
 	linePx := max(1, int(math.Round(float64(labelHeight(w.labelSize))*scale)))
 	offset := 0
 	if w.bold {
