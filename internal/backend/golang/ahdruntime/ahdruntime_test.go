@@ -1463,11 +1463,15 @@ func TestSubMinuteLocalOffsetKeepsTheInstantExact(t *testing.T) {
 // what was written so far is flushed and every later line is flushed as it is
 // written, so a server's output reaches a file or a pipe.
 func TestLiveOutputFlushesEveryLine(t *testing.T) {
-	previous := ahdOut
+	// Output goes live for the rest of the process once a server starts, so
+	// an earlier test may have left it live; this test starts from buffered
+	// output and restores whatever it found.
+	previous, wasLive := ahdOut, ahdOutLive.Load()
+	ahdOutLive.Store(false)
 	var captured strings.Builder
 	ahdOut = bufio.NewWriter(&captured)
 	defer func() {
-		ahdOutLive.Store(false)
+		ahdOutLive.Store(wasLive)
 		ahdOut = previous
 	}()
 	AhdWrite("buffered")

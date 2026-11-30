@@ -6,7 +6,7 @@ import (
 )
 
 func TestHTMLAssetIsInvisibleInOrdinaryRender(t *testing.T) {
-	t.Cleanup(ahdHTMLResetExposedAssets)
+	useDefaultHTMLAssets(t)
 	asset := AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "app.css")
 	card := AhdHTMLElement(AhdClassHTMLError, "div", []string{"class"}, []string{"card"}, []string{
 		asset,
@@ -20,9 +20,22 @@ func TestHTMLAssetIsInvisibleInOrdinaryRender(t *testing.T) {
 	}
 }
 
-func TestHTMLComposeDocumentCollectsLayoutPageAndComponentAssetsOnce(t *testing.T) {
-	t.Cleanup(ahdHTMLResetExposedAssets)
+// useDefaultHTMLAssets starts a test from the default managed asset prefix
+// and no exposed assets. The prefix is process-wide (a program has one
+// server), so a Web test that mounted another one may have left it behind.
+func useDefaultHTMLAssets(t *testing.T) {
+	t.Helper()
+	previous := ahdHTMLManagedAssetPrefix()
+	ahdHTMLResetExposedAssets()
 	ahdHTMLSetManagedAssetPrefix("/assets/")
+	t.Cleanup(func() {
+		ahdHTMLResetExposedAssets()
+		ahdHTMLSetManagedAssetPrefix(previous)
+	})
+}
+
+func TestHTMLComposeDocumentCollectsLayoutPageAndComponentAssetsOnce(t *testing.T) {
+	useDefaultHTMLAssets(t)
 	layoutCSS := AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "app.css")
 	pageCSS := AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "page.css")
 	componentCSS := AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "component.css")
@@ -61,7 +74,7 @@ func TestHTMLComposeDocumentCollectsLayoutPageAndComponentAssetsOnce(t *testing.
 }
 
 func TestHTMLComposeDocumentOmitsUnusedComponentAssets(t *testing.T) {
-	t.Cleanup(ahdHTMLResetExposedAssets)
+	useDefaultHTMLAssets(t)
 	used := AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "used.css")
 	_ = AhdHTMLAsset(AhdClassHTMLError, "stylesheet", "unused.css")
 	page := AhdHTMLElement(AhdClassHTMLError, "main", nil, nil, []string{used, AhdHTMLText("ok")})
@@ -75,7 +88,7 @@ func TestHTMLComposeDocumentOmitsUnusedComponentAssets(t *testing.T) {
 }
 
 func TestHTMLComposeDocumentScriptModesAndDedupe(t *testing.T) {
-	t.Cleanup(ahdHTMLResetExposedAssets)
+	useDefaultHTMLAssets(t)
 	normal := AhdHTMLAsset(AhdClassHTMLError, "script", "app.js")
 	deferScript := AhdHTMLAsset(AhdClassHTMLError, "script-defer", "later.js")
 	module := AhdHTMLAsset(AhdClassHTMLError, "script-module", "mod.js")
@@ -99,7 +112,7 @@ func TestHTMLComposeDocumentScriptModesAndDedupe(t *testing.T) {
 }
 
 func TestHTMLInlineAssetsAreDistinctFromEscapedText(t *testing.T) {
-	t.Cleanup(ahdHTMLResetExposedAssets)
+	useDefaultHTMLAssets(t)
 	css := AhdHTMLInlineAsset(AhdClassHTMLError, "inline-css", "card", ".card{color:red}")
 	js := AhdHTMLInlineAsset(AhdClassHTMLError, "inline-js", "boot", `console.log("ok")`)
 	text := AhdHTMLText(`<script>alert(1)</script>`)

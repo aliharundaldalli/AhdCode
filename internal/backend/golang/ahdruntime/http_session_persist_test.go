@@ -92,19 +92,21 @@ func TestPersistentSessionSurvivesANewStore(t *testing.T) {
 	store := AhdHTTPPersistentSessions(class, path, "ahd_session", 3600, false, "Lax")
 	empty := ahdHTTPEncodeRequest(ahdHTTPRequestData{Method: "GET", Path: "/"})
 	committed := AhdHTTPSessionStoreCommit(class, store,
-		AhdHTTPSessionSet(class, AhdHTTPSessionStoreOpen(class, store, empty), "user", "Ali"),
+		AhdHTTPSessionSet(class, AhdHTTPSessionStoreOpen(class, store, empty), "user", "Ali Kaya"),
 		AhdHTTPText(class, "ok", 200))
 	cookie := ahdHTTPDecodeResponse(class, committed).Cookies[0]
 	wire := ahdHTTPCookieWire(cookie)
 	if !cookie.HttpOnly || cookie.Secure || cookie.Path != "/" || cookie.SameSite != "Lax" || cookie.MaxAge == nil || *cookie.MaxAge != 3600 {
 		t.Fatalf("cookie = %#v", cookie)
 	}
-	if !strings.Contains(wire, "HttpOnly") || strings.Contains(wire, "Ali") {
+	// The value has a space, which a random base64url session id can never
+	// contain, so finding it means the data itself leaked into the cookie.
+	if !strings.Contains(wire, "HttpOnly") || strings.Contains(wire, "Ali Kaya") || strings.Contains(wire, "user") {
 		t.Fatalf("cookie wire = %s", wire)
 	}
 	reopened := AhdHTTPPersistentSessions(class, path, "ahd_session", 3600, false, "Lax")
 	loaded := AhdHTTPSessionStoreOpen(class, reopened, sessionRequest("ahd_session", cookie.Value))
-	if got := AhdHTTPSessionGet(class, loaded, "user"); got == nil || *got != "Ali" {
+	if got := AhdHTTPSessionGet(class, loaded, "user"); got == nil || *got != "Ali Kaya" {
 		t.Fatalf("after a new store, user = %v", got)
 	}
 }
