@@ -1,0 +1,416 @@
+package build
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Real-window tests: the helper mode and the in-process window driver open
+// real windows on an X display, receive real keyboard input through the
+// XTEST extension (xdotool), and are compared by their output and by
+// screenshots of the window contents (ImageMagick import). They run when
+// AHDCODE_TEST_REAL_WINDOWS=1 and a display is set; CI runs them under Xvfb.
+// Keyboard input is used throughout (Tab, typing, Space), so no test depends
+// on widget coordinates.
+
+func requireRealWindows(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AHDCODE_TEST_REAL_WINDOWS") != "1" {
+		t.Skip("set AHDCODE_TEST_REAL_WINDOWS=1 with a display to open real windows")
+	}
+	if os.Getenv("DISPLAY") == "" {
+		t.Fatal("AHDCODE_TEST_REAL_WINDOWS=1 needs DISPLAY")
+	}
+	for _, tool := range []string{"xdotool", "import"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatalf("AHDCODE_TEST_REAL_WINDOWS=1 needs %s: %v", tool, err)
+		}
+	}
+}
+
+// xtool runs one X client tool with a deadline. A stuck X client (ImageMagick
+// import was seen to hang once while a GL window redrew) must fail the test,
+// not stall the whole suite.
+func xtool(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, name, args...)
+	command.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
+	output, err := command.Output()
+	if ctx.Err() != nil {
+		return output, fmt.Errorf("%s %v timed out", name, args)
+	}
+	return output, err
+}
+
+// realWindowMu keeps real-window tests from sharing the display: each one
+// drives the focused window with global key events.
+var realWindowMu sync.Mutex
+
+// liveProgram is a program running with real windows.
+type liveProgram struct {
+	t       *testing.T
+	command *exec.Cmd
+	output  *bytes.Buffer
+	done    chan error
+}
+
+func startLive(t *testing.T, executable string) *liveProgram {
+	t.Helper()
+	command := exec.Command(executable)
+	command.Dir = t.TempDir()
+	output := &bytes.Buffer{}
+	command.Stdout, command.Stderr = output, output
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	live := &liveProgram{t: t, command: command, output: output, done: make(chan error, 1)}
+	go func() { live.done <- command.Wait() }()
+	t.Cleanup(func() {
+		select {
+		case <-live.done:
+		default:
+			_ = command.Process.Kill()
+			<-live.done
+			// A helper process may outlive a killed program.
+			_ = exec.Command("pkill", "-x", "ahdgui").Run()
+			_ = exec.Command("pkill", "-x", "ahdgraphics").Run()
+		}
+	})
+	return live
+}
+
+// window waits for a top-level window titled exactly title and focuses it.
+func (live *liveProgram) window(title string) string {
+	live.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		found, _ := xtool("xdotool", "search", "--onlyvisible", "--name", "^"+title+"$")
+		if ids := strings.Fields(string(found)); len(ids) > 0 {
+			id := ids[len(ids)-1]
+			_, _ = xtool("xdotool", "windowfocus", "--sync", id)
+			time.Sleep(400 * time.Millisecond)
+			return id
+		}
+		select {
+		case err := <-live.done:
+			live.done <- err
+			live.t.Fatalf("the program ended before showing %q: %v\n%s", title, err, live.output.String())
+		default:
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	live.t.Fatalf("no window titled %q appeared\n%s", title, live.output.String())
+	return ""
+}
+
+func (live *liveProgram) keys(keys ...string) {
+	live.t.Helper()
+	for _, key := range keys {
+		if _, err := xtool("xdotool", "key", key); err != nil {
+			live.t.Fatal(err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func (live *liveProgram) typeText(text string) {
+	live.t.Helper()
+	// xdotool types non-ASCII text only in a UTF-8 locale (see xtool).
+	if output, err := xtool("xdotool", "type", "--delay", "80", text); err != nil {
+		live.t.Fatalf("xdotool type: %v %s", err, output)
+	}
+	time.Sleep(300 * time.Millisecond)
+}
+
+// screenshot returns the window's contents, cut from the screen at the
+// window's geometry, retrying a capture that timed out.
+func (live *liveProgram) screenshot(id string) *image.RGBA {
+	live.t.Helper()
+	geometry, err := xtool("xdotool", "getwindowgeometry", "--shell", id)
+	if err != nil {
+		live.t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, line := range strings.Fields(string(geometry)) {
+		if key, value, ok := strings.Cut(line, "="); ok {
+			values[key] = value
+		}
+	}
+	crop := values["WIDTH"] + "x" + values["HEIGHT"] + "+" + values["X"] + "+" + values["Y"]
+	var data []byte
+	for attempt := 0; attempt < 3; attempt++ {
+		if data, err = xtool("import", "-window", "root", "-crop", crop, "+repage", "png:-"); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		live.t.Fatal(err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		live.t.Fatal(err)
+	}
+	bounds := decoded.Bounds()
+	rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	for y := 0; y < bounds.Dy(); y++ {
+		for x := 0; x < bounds.Dx(); x++ {
+			rgba.Set(x, y, decoded.At(bounds.Min.X+x, bounds.Min.Y+y))
+		}
+	}
+	return rgba
+}
+
+// finish waits for the program to end by itself.
+func (live *liveProgram) finish() string {
+	live.t.Helper()
+	select {
+	case err := <-live.done:
+		live.done <- err
+		if err != nil {
+			live.t.Fatalf("program failed: %v\n%s", err, live.output.String())
+		}
+	case <-time.After(30 * time.Second):
+		live.t.Fatalf("the program did not end\n%s", live.output.String())
+	}
+	return live.output.String()
+}
+
+func sameImage(a, b *image.RGBA) bool {
+	return a.Bounds() == b.Bounds() && bytes.Equal(a.Pix, b.Pix)
+}
+
+// realWindowModes builds source in helper mode (with freshly built helpers)
+// and in-process, for a test body that drives either the same way.
+func realWindowModes(t *testing.T, source string, body func(t *testing.T, mode string, executable string)) {
+	requireRealWindows(t)
+	realWindowMu.Lock()
+	defer realWindowMu.Unlock()
+	for _, mode := range windowModes {
+		t.Run(mode.name, func(t *testing.T) {
+			useHeadlessGUI(t, "")
+			useHeadlessGraphics(t)
+			for _, name := range []string{"AHDCODE_GUI_HEADLESS", "AHDCODE_GUI_HEADLESS_EVENTS", "AHDCODE_GRAPHICS_HEADLESS"} {
+				t.Setenv(name, "")
+			}
+			body(t, mode.name, buildWindowProgramIn(t, mode.inProcess, source))
+		})
+	}
+}
+
+const realFormProgram = `bring GUI
+from GUI bring (Window, Container, TextInput, Button, Label)
+window: Window := GUI.window(title: "RealForm", width: 320, height: 160)
+form: Container := window.column()
+name: TextInput := form.textInput(placeholder: "name")
+save: Button := form.button("Save")
+status: Label := form.label("Ready")
+saveClicked: Function := () -> Nothing uses [@name, @status, @window] {
+    status.setText("Saved {name.text()}")
+    write(status.text())
+    window.close()
+}
+save.onClick(saveClicked)
+window.wait()
+write("after wait {window.isOpen()} {name.text()}")
+`
+
+// Typing, focus movement, a Button callback and close behave identically,
+// and the window shows the same pixels, in both modes.
+func TestRealWindowFormModesAgree(t *testing.T) {
+	shots := map[string]*image.RGBA{}
+	realWindowModes(t, realFormProgram, func(t *testing.T, mode, executable string) {
+		live := startLive(t, executable)
+		id := live.window("RealForm")
+		live.keys("Tab")
+		live.typeText("Ayşe 1")
+		live.keys("Tab")
+		shots[mode] = live.screenshot(id)
+		live.keys("space")
+		if out := live.finish(); out != "Saved Ayşe 1\nafter wait false Ayşe 1\n" {
+			t.Fatalf("output %q", out)
+		}
+	})
+	if shots["helper"] == nil || shots["inprocess"] == nil || !sameImage(shots["helper"], shots["inprocess"]) {
+		t.Fatal("the two modes drew the form differently")
+	}
+}
+
+const realStackProgram = `bring GUI
+from GUI bring (Window, Container, Button)
+first: Window := GUI.window(title: "First", width: 300, height: 120)
+firstForm: Container := first.column()
+done: Button := firstForm.button("Done")
+done.onClick(lambda [@first] () -> first.close())
+second: Window := GUI.window(title: "Second", width: 260, height: 100)
+secondForm: Container := second.column()
+closer: Button := secondForm.button("Close")
+closer.onClick(lambda [@second] () -> second.close())
+second.wait()
+write("second closed, first open={first.isOpen()}")
+first.wait()
+write("first closed")
+`
+
+// Two Windows: the helper shows two OS windows; in-process shows one OS
+// window whose newest surface is on top, and closing it reveals the first.
+// The program sees the same Windows and the same order either way.
+func TestRealWindowSeveralWindows(t *testing.T) {
+	realWindowModes(t, realStackProgram, func(t *testing.T, mode, executable string) {
+		live := startLive(t, executable)
+		second := live.window("Second")
+		if mode == "inprocess" {
+			found, _ := xtool("xdotool", "search", "--onlyvisible", "--name", "^First$")
+			if strings.TrimSpace(string(found)) != "" {
+				t.Fatal("in-process, the covered Window must not be a separate visible window")
+			}
+		}
+		live.keys("Tab", "space")
+		first := live.window("First")
+		if mode == "inprocess" && first != second {
+			t.Fatalf("in-process, the first Window should be revealed in the same OS window (%s), got %s", second, first)
+		}
+		live.keys("Tab", "space")
+		if out := live.finish(); out != "second closed, first open=true\nfirst closed\n" {
+			t.Fatalf("output %q", out)
+		}
+	})
+}
+
+const realDialogProgram = `bring GUI
+from GUI bring (Window, Container, Button)
+window: Window := GUI.window(title: "Main", width: 300, height: 120)
+form: Container := window.column()
+ask: Button := form.button("Ask")
+asked: Function := () -> Nothing uses [@window] {
+    answer: Local Bool := GUI.confirm("Question", "Continue?")
+    write("answer {answer}")
+    window.close()
+}
+ask.onClick(asked)
+window.wait()
+write("done")
+`
+
+// A confirmation dialog opens over its Window, takes keyboard input, and
+// answers the program; on Linux both modes draw the same AhdCode dialog.
+func TestRealWindowDialogModesAgree(t *testing.T) {
+	shots := map[string]*image.RGBA{}
+	realWindowModes(t, realDialogProgram, func(t *testing.T, mode, executable string) {
+		live := startLive(t, executable)
+		live.window("Main")
+		live.keys("Tab", "space")
+		dialog := live.window("Question")
+		shots[mode] = live.screenshot(dialog)
+		live.keys("Tab", "Tab", "space")
+		if out := live.finish(); out != "answer true\ndone\n" {
+			t.Fatalf("output %q", out)
+		}
+	})
+	if shots["helper"] == nil || shots["inprocess"] == nil || !sameImage(shots["helper"], shots["inprocess"]) {
+		t.Fatal("the two modes drew the dialog differently")
+	}
+}
+
+const realCanvasProgram = `bring Graphics
+from Graphics bring Canvas
+canvas: Canvas := Graphics.open(width: 200, height: 150, title: "RealCanvas", background: "white")
+canvas.rectangle(-60, -40, 120, 80, "blue", "yellow", 3)
+canvas.circle(0, 0, 25, "red", "red", 2)
+canvas.text(-80, 55, "AhdCode", "black", 16)
+ticks: Int := 0
+tick: Function := () -> Nothing uses [@ticks] {
+    ticks = ticks + 1
+}
+canvas.every(30, tick)
+pressed: Function := (key: String) -> Nothing uses [@canvas, @ticks] {
+    write("key {key} ticked={ticks > 0}")
+    canvas.close()
+}
+canvas.onKey(pressed)
+canvas.wait()
+write("closed")
+`
+
+// A Canvas draws the same pixels, runs its timer, and receives keys in both
+// modes.
+func TestRealWindowCanvasModesAgree(t *testing.T) {
+	shots := map[string]*image.RGBA{}
+	realWindowModes(t, realCanvasProgram, func(t *testing.T, mode, executable string) {
+		live := startLive(t, executable)
+		id := live.window("RealCanvas")
+		time.Sleep(500 * time.Millisecond)
+		shots[mode] = live.screenshot(id)
+		live.keys("q")
+		if out := live.finish(); out != "key Q ticked=true\nclosed\n" {
+			t.Fatalf("output %q", out)
+		}
+	})
+	if shots["helper"] == nil || shots["inprocess"] == nil || !sameImage(shots["helper"], shots["inprocess"]) {
+		t.Fatal("the two modes drew the Canvas differently")
+	}
+}
+
+// realWindowRaceSource opens a Canvas with a timer, then a GUI Window whose
+// callback commits to in-process SQLite.
+const realWindowRaceSource = `bring GUI
+bring Graphics
+bring SQLite
+from GUI bring (Window, Container, TextInput, Button)
+from Graphics bring Canvas
+from SQLite bring Database
+db: Database := SQLite.open("notes.db")
+db.execute("CREATE TABLE IF NOT EXISTS notes (body TEXT NOT NULL)")
+canvas: Canvas := Graphics.open(width: 120, height: 90, title: "RaceCanvas", background: "white")
+canvas.every(10, lambda [@canvas] () -> canvas.circle(0, 0, 5))
+window: Window := GUI.window(title: "RaceNotes", width: 300, height: 140)
+form: Container := window.column()
+note: TextInput := form.textInput()
+save: Button := form.button("Save")
+saveNote: Function := () -> Nothing uses [@note, @db, @window] {
+    db.begin()
+    db.execute("INSERT INTO notes VALUES (?)", [SQLite.fromString(note.text())])
+    db.commit()
+    window.close()
+}
+save.onClick(saveNote)
+window.every(10, lambda () -> write(""))
+window.wait()
+canvas.close()
+write("saved {db.query("SELECT COUNT(*) AS n FROM notes")[0]["n"].int()}")
+db.close()
+`
+
+// In-process, a GUI Window, a Canvas with a timer and in-process SQLite run
+// together under the race detector with real windows and real input.
+func TestRealWindowsUnderTheRaceDetector(t *testing.T) {
+	requireRealWindows(t)
+	realWindowMu.Lock()
+	defer realWindowMu.Unlock()
+	executable := buildRaceProgram(t, realWindowRaceSource)
+	t.Setenv("AHDCODE_GUI_RUNTIME", filepath.Join(t.TempDir(), "no-such-ahdgui"))
+	t.Setenv("AHDCODE_GRAPHICS_RUNTIME", filepath.Join(t.TempDir(), "no-such-ahdgraphics"))
+	live := startLive(t, executable)
+	live.window("RaceNotes")
+	live.keys("Tab")
+	live.typeText("yarış")
+	// The Canvas opened first, so in-process it waits beneath the Window
+	// (still drawing on its timer) and the program closes it once the Window
+	// is gone.
+	time.Sleep(time.Second)
+	live.keys("Tab", "space")
+	out := live.finish()
+	if strings.Contains(out, "DATA RACE") || !strings.HasSuffix(out, "saved 1\n") {
+		t.Fatalf("output:\n%s", out)
+	}
+}

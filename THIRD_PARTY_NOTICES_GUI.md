@@ -10,12 +10,14 @@ program compiled with AhdCode; a compiled program only starts an installed
 helper. Every license below is permissive.
 
 Exception, experimental and not offered on the command line: a program
-built with AhdCode's in-process GUI prototype (`build.Options.InProcessHeadlessGUI`,
-v3.0 development) links `cmd/ahdgui`'s engine-independent core instead of
-starting the helper. That core uses no Ebitengine, purego, or hideconsole; it
-links only `golang.org/x/image` v0.45.0 with the `golang.org/x/text` v0.41.0 and
-`golang.org/x/sys` v0.47.0 packages it needs (all BSD 3-Clause, Copyright The
-Go Authors), embedded with their `LICENSE` files in AhdCode's
+built with AhdCode's in-process GUI (`build.Options.InProcessGUI`, v3.0
+development) links `cmd/ahdgui`'s and `cmd/ahdgraphics`' cores and window
+drivers, `cmd/ahdgui/host`, and `cmd/ahdidentity` instead of starting the
+helpers. It therefore links the same third-party modules the helpers do, at
+the same versions: Ebitengine, purego, hideconsole and Ebitengine's gomobile
+fork (listed below), and `golang.org/x/image`, `golang.org/x/text`,
+`golang.org/x/sys` and `golang.org/x/sync` (BSD 3-Clause, Copyright The Go
+Authors). Their source and `LICENSE` files are embedded in AhdCode's
 `guivendor` archive. Such a program carries these notices.
 
 The versions are frozen in each module's `go.mod` and `go.sum` and change only

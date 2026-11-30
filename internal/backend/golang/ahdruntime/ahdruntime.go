@@ -406,9 +406,21 @@ func ahdRunExitHooks() {
 	}
 }
 
+// AhdMainThreadHost, when set, takes the main thread before the program
+// starts. A program built with the in-process GUI sets it: its windows run in
+// one window loop that must own the main thread, so the program itself runs on
+// another goroutine. The host returns when the program has finished. In every
+// other program it is nil and nothing changes.
+var AhdMainThreadHost func(program func())
+
 // AhdMain runs a generated program body and turns an uncaught AhdCode error
 // into a diagnostic exit instead of a Go panic trace.
 func AhdMain(install func(), body func()) {
+	if host := AhdMainThreadHost; host != nil {
+		AhdMainThreadHost = nil
+		host(func() { AhdMain(install, body) })
+		return
+	}
 	install()
 	failed := false
 	func() {

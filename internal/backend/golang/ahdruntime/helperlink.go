@@ -185,10 +185,15 @@ func ahdStartHelper(path string, maxLine int) (*ahdHelperLink, error) {
 // the helper does over its standard streams, and returns its exit code.
 var ahdGUIInProcess func(input io.Reader, output io.Writer) int
 
+// ahdGraphicsInProcess is the same for the ahdgraphics helper's core: every
+// Canvas runs as a session in this process when it is set.
+var ahdGraphicsInProcess func(input io.Reader, output io.Writer) int
+
 // ahdStartInProcessLink connects a link to a session served in this process.
 // Everything above the transport -- ids, the event queue, callbacks, close --
 // is the code the helper process uses. When the session ends, or fails, its
 // output closes and the link reports the helper gone, as for a process.
+// Windows and Canvases share this for GUI and Graphics sessions alike.
 func ahdStartInProcessLink(serve func(io.Reader, io.Writer) int, maxLine int) *ahdHelperLink {
 	requestReader, requestWriter := io.Pipe()
 	responseReader, responseWriter := io.Pipe()

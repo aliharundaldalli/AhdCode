@@ -6,19 +6,23 @@ import (
 	"io"
 )
 
-// The helper is split into an engine-independent core and a small platform
-// driver. The driver files open the real window and the system dialogs and
-// are the only files that import the window library:
+// The helper has three kinds of files.
 //
-//	main.go, window.go, keys.go, dialog_darwin.go, dialog_windows.go,
-//	dialog_other.go, dialog_fallback.go
+// Window driver files use Ebitengine. They run in the helper process and in
+// a program built in-process (internal/build), unchanged:
 //
-// Every other non-test file is the core: the protocol, the session, the
-// widget model, layout, editing, menus, and the software renderer. The core
-// is also compiled into programs built in-process (internal/build), which
-// supply their own driver; TestGUICoreArchiveMatchesTheHelper there keeps that
-// copy identical to these files. A driver provides runWindow, nativeDialog,
-// and fallbackDialog.
+//	window.go, keys.go, dialog_fallback.go
+//
+// Process files exist only in the helper executable:
+//
+//	main.go, rungame_process.go, dialog_darwin.go, dialog_windows.go, dialog_other.go
+//
+// Every other non-test file is the engine-independent core: the protocol,
+// the session, the widget model, layout, editing, menus, and the software
+// renderer. A program built in-process compiles the core and the window
+// driver files and supplies its own runGame and nativeDialog (and, without a
+// window, its own runWindow and fallbackDialog);
+// TestGUIArchiveMatchesTheHelper keeps that copy identical to these files.
 
 // serveStreams runs one helper session over input and output and returns the
 // process exit code: a window or dialog session, or a headless test session.

@@ -25,21 +25,24 @@ type Options struct {
 	// program that needs any other helper is rejected with BCK008 rather
 	// than built into an application that would still start one.
 	InProcess bool
-	// InProcessHeadlessGUI (experimental, with InProcess) also links the
-	// ahdgui helper's core, so Windows and dialogs run as sessions inside the
-	// program. Its driver has no window yet: only headless sessions
-	// (AHDCODE_GUI_HEADLESS=1) run, and any other Window fails to open with
-	// an explanation. It exists to verify the in-process GUI against the
-	// helper and is deliberately not offered on the command line.
-	InProcessHeadlessGUI bool
+	// InProcessGUI (experimental, with InProcess) also links the ahdgui and
+	// ahdgraphics helpers' cores and their Ebitengine window drivers. Every
+	// Window, dialog and Canvas then runs as a session inside the program, and
+	// all of them share one window loop on the main thread (cmd/ahdgui/host):
+	// one OS window shows the newest open surface, as on a phone. It is not
+	// offered on the command line while it is experimental.
+	InProcessGUI bool
 }
 
 // The in-process engine lives in two packages of the generated module, so
 // none of its identifiers can meet the generated program's own.
 const (
-	inProcessProtoPath  = "ahdcodeprogram/ahdinprocess/sqliteproto"
-	inProcessEnginePath = "ahdcodeprogram/ahdinprocess/sqliteengine"
-	inProcessGUIPath    = "ahdcodeprogram/ahdinprocess/ahdgui"
+	inProcessProtoPath    = "ahdcodeprogram/ahdinprocess/sqliteproto"
+	inProcessEnginePath   = "ahdcodeprogram/ahdinprocess/sqliteengine"
+	inProcessGUIPath      = "ahdcodeprogram/ahdinprocess/ahdgui"
+	inProcessGraphicsPath = "ahdcodeprogram/ahdinprocess/ahdgraphics"
+	inProcessHostPath     = "ahdcodeprogram/ahdinprocess/host"
+	inProcessIdentityPath = "ahdcodeprogram/ahdinprocess/ahdidentity"
 )
 
 // inProcessBlockers names the helper-backed modules a program uses that
@@ -51,8 +54,8 @@ func inProcessBlockers(program *backend.GeneratedProgram, options Options) []str
 			blockers = append(blockers, module+" (the "+helper+" helper)")
 		}
 	}
-	add(program.RequiresGUI && !options.InProcessHeadlessGUI, "GUI", "ahdgui")
-	add(program.RequiresGraphics, "Graphics", "ahdgraphics")
+	add(program.RequiresGUI && !options.InProcessGUI, "GUI", "ahdgui")
+	add(program.RequiresGraphics && !options.InProcessGUI, "Graphics", "ahdgraphics")
 	add(program.RequiresPlot, "Plot", "ahdplot and ahdplotview")
 	add(program.RequiresNumeric, "Numeric", "ahdnumeric")
 	add(program.RequiresLatex, "Latex and PDF", "Tectonic")
@@ -77,8 +80,8 @@ func configureInProcess(program *backend.GeneratedProgram, options Options) (*ba
 			Hint:    "build without --inprocess; in this release only SQLite (and persistent HTTP sessions) can run in-process",
 		}}
 	}
-	if program.RequiresGUI && options.InProcessHeadlessGUI {
-		linked, failures := linkGUICore(program)
+	if (program.RequiresGUI || program.RequiresGraphics) && options.InProcessGUI {
+		linked, failures := linkWindowing(program)
 		if len(failures) != 0 {
 			return nil, failures
 		}
@@ -103,61 +106,158 @@ func configureInProcess(program *backend.GeneratedProgram, options Options) (*ba
 	return &copyProgram, nil
 }
 
-// guiCoreDriver is the in-process GUI's driver, the counterpart of the
-// helper's window.go and dialog files. It has no window yet.
-const guiCoreDriver = `package ahdgui
+// guiDriver and graphicsDriver complete the helpers' packages in-process:
+// the counterpart of each helper's process files (main.go, runGame, and for
+// the GUI the system dialogs). Windows run on the shared host loop, and the
+// GUI always uses its own drawn dialog (dialog_fallback.go).
+const guiDriver = `package ahdgui
 
 import (
-	"errors"
 	"io"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	host "` + inProcessHostPath + `"
 )
 
-// noWindow explains why a non-headless Window or a real dialog cannot open.
-const noWindow = "this program was built with the experimental in-process GUI, which has no window driver yet; only headless sessions (AHDCODE_GUI_HEADLESS=1) can run"
-
-func runWindow(s *session) error {
-	_ = s.send(response{ID: s.openID, Error: noWindow})
-	return errors.New(noWindow)
+// runGame shows the window as a surface of the program's window loop and
+// blocks until it is finished, as ebiten.RunGame does in the helper.
+func runGame(w *window) error {
+	return host.Run(w, func() {
+		m := w.session.model
+		m.mu.Lock()
+		title, width, height := m.title, m.width, m.height
+		m.mu.Unlock()
+		ebiten.SetWindowTitle(title)
+		ebiten.SetWindowSize(width, height)
+		ebiten.SetTPS(30)
+		// Update applies the title and resizing mode again when they differ.
+		w.title = title
+		w.resizable = !m.isResizable()
+	})
 }
 
+// nativeDialog never handles a dialog in-process: system dialogs need the
+// main thread the window loop owns, so the drawn dialog is used everywhere.
 func nativeDialog(dialogRequest) (dialogResult, bool, error) { return dialogResult{}, false, nil }
-
-func fallbackDialog(dialogRequest) (dialogResult, error) { return dialogResult{}, errors.New(noWindow) }
 
 // Serve runs one session over input and output, as the helper does over its
 // standard streams, and returns the helper's exit code.
 func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, output) }
 `
 
-// linkGUICore adds the ahdgui core (from the embedded archive, identical to
-// cmd/ahdgui's core files) as package ahdinprocess/ahdgui, with guiCoreDriver,
-// and points the runtime at it. Only the package clause of each file changes.
-func linkGUICore(program *backend.GeneratedProgram) (*backend.GeneratedProgram, []diagnostics.Diagnostic) {
-	core, err := guivendor.Core()
-	if err != nil {
+const graphicsDriver = `package ahdgraphics
+
+import (
+	"errors"
+	"io"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	host "` + inProcessHostPath + `"
+)
+
+// runGame shows the Canvas as a surface of the program's window loop and
+// blocks until it is finished, as ebiten.RunGame does in the helper.
+func runGame(w *window) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = errors.New("the window library stopped")
+		}
+	}()
+	return host.Run(w, func() {
+		m := w.session.model
+		m.mu.Lock()
+		title, width, height := m.title, m.width, m.height
+		m.mu.Unlock()
+		ebiten.SetWindowTitle(title)
+		ebiten.SetWindowSize(width, height)
+		ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)
+		ebiten.SetTPS(windowTPS)
+	})
+}
+
+// Serve runs one session over input and output, as the helper does over its
+// standard streams, and returns the helper's exit code.
+func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, output) }
+`
+
+// helperPackage turns one archived helper (core plus window driver files)
+// into a package of the generated module. Only the package clause and the
+// ahdidentity import path change.
+func helperPackage(archived, name string) ([]backend.GeneratedFile, error) {
+	var files []backend.GeneratedFile
+	for _, part := range []string{"core/", "window/"} {
+		sources, err := guivendor.Under(archived + "/" + part)
+		if err != nil {
+			return nil, err
+		}
+		names := make([]string, 0, len(sources))
+		for file := range sources {
+			names = append(names, file)
+		}
+		sort.Strings(names)
+		for _, file := range names {
+			text := string(sources[file])
+			if !strings.HasPrefix(text, "package main\n") && !strings.Contains(text, "\npackage main\n") {
+				return nil, fmt.Errorf("the embedded %s file %s has no package main clause", archived, file)
+			}
+			text = strings.Replace(text, "package main\n", "package "+name+"\n", 1)
+			text = strings.ReplaceAll(text, "\t\"ahdidentity\"\n", "\t\""+inProcessIdentityPath+"\"\n")
+			files = append(files, backend.GeneratedFile{Name: path.Join("ahdinprocess", name, file), Content: text})
+		}
+	}
+	return files, nil
+}
+
+// linkWindowing adds what an in-process GUI or Graphics program needs: the
+// host loop, AhdCode's identity package, the helper package(s) with their
+// in-process drivers, and the hooks that point the runtime at them.
+func linkWindowing(program *backend.GeneratedProgram) (*backend.GeneratedProgram, []diagnostics.Diagnostic) {
+	fail := func(err error) (*backend.GeneratedProgram, []diagnostics.Diagnostic) {
 		return nil, []diagnostics.Diagnostic{workspaceFailure(err.Error())}
 	}
-	names := make([]string, 0, len(core))
-	for name := range core {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	copyProgram := *program
 	copyProgram.LinksGUICore = true
 	copyProgram.Files = append([]backend.GeneratedFile(nil), program.Files...)
-	for _, name := range names {
-		text := string(core[name])
-		if !strings.HasPrefix(text, "package main\n") && !strings.Contains(text, "\npackage main\n") {
-			return nil, []diagnostics.Diagnostic{workspaceFailure("the embedded GUI core file " + name + " has no package main clause")}
+	for _, part := range []struct{ prefix, directory string }{{"host/", "host"}, {"identity/", "ahdidentity"}} {
+		sources, err := guivendor.Under(part.prefix)
+		if err != nil {
+			return fail(err)
 		}
-		text = strings.Replace(text, "package main\n", "package ahdgui\n", 1)
-		copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", name), Content: text})
+		names := make([]string, 0, len(sources))
+		for file := range sources {
+			names = append(names, file)
+		}
+		sort.Strings(names)
+		for _, file := range names {
+			copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", part.directory, file), Content: string(sources[file])})
+		}
 	}
-	copyProgram.Files = append(copyProgram.Files,
-		backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", "inprocess_driver.go"), Content: guiCoreDriver},
-		backend.GeneratedFile{Name: "ahdcode_gui_inprocess.go", Content: fmt.Sprintf(
-			"package main\n\nimport ahdguicore %q\n\n// The GUI helper's core is linked into this program; see ahdGUIInProcess.\nfunc init() { ahdGUIInProcess = ahdguicore.Serve }\n", inProcessGUIPath)},
-	)
+	hooks := "package main\n\nimport (\n\thost " + strconv.Quote(inProcessHostPath) + "\n"
+	init := "\tAhdMainThreadHost = host.Main\n"
+	if program.RequiresGUI {
+		files, err := helperPackage("gui", "ahdgui")
+		if err != nil {
+			return fail(err)
+		}
+		copyProgram.Files = append(copyProgram.Files, files...)
+		copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgui", "inprocess_driver.go"), Content: guiDriver})
+		hooks += "\tahdguicore " + strconv.Quote(inProcessGUIPath) + "\n"
+		init += "\tahdGUIInProcess = ahdguicore.Serve\n"
+	}
+	if program.RequiresGraphics {
+		files, err := helperPackage("graphics", "ahdgraphics")
+		if err != nil {
+			return fail(err)
+		}
+		copyProgram.Files = append(copyProgram.Files, files...)
+		copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgraphics", "inprocess_driver.go"), Content: graphicsDriver})
+		hooks += "\tahdgraphicscore " + strconv.Quote(inProcessGraphicsPath) + "\n"
+		init += "\tahdGraphicsInProcess = ahdgraphicscore.Serve\n"
+	}
+	hooks += ")\n\n// The GUI and Graphics helpers' cores run in this program on one window\n// loop that owns the main thread; see AhdMainThreadHost.\nfunc init() {\n" + init + "}\n"
+	copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: "ahdcode_windowing_inprocess.go", Content: hooks})
 	return &copyProgram, nil
 }
 

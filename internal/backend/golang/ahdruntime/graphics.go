@@ -313,13 +313,18 @@ func AhdGraphicsOpen(width, height int64, title, background string) (int64, stri
 			return 0, "AHDCODE_GRAPHICS_HEADLESS_EVENTS is not a JSON list of events"
 		}
 	}
-	path, err := ahdGraphicsDiscoverRuntime()
-	if err != nil {
-		return 0, err.Error()
-	}
-	link, err := ahdStartHelper(path, ahdGraphicsMaxResponseBytes)
-	if err != nil {
-		return 0, "could not start the Graphics window helper"
+	var link *ahdHelperLink
+	if ahdGraphicsInProcess != nil {
+		link = ahdStartInProcessLink(ahdGraphicsInProcess, ahdGraphicsMaxResponseBytes)
+	} else {
+		path, err := ahdGraphicsDiscoverRuntime()
+		if err != nil {
+			return 0, err.Error()
+		}
+		link, err = ahdStartHelper(path, ahdGraphicsMaxResponseBytes)
+		if err != nil {
+			return 0, "could not start the Graphics window helper"
+		}
 	}
 	canvas := &ahdGraphicsCanvas{link: link, usable: true, alive: true, headless: headless, listening: map[string]bool{}}
 	_, problem := canvas.request(ahdGraphicsRequest{Op: "open", Version: ahdGraphicsProtocolVersion,

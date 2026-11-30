@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Regenerate the in-process GUI archive from cmd/ahdgui.
+"""Regenerate the in-process GUI archive from cmd/ahdgui and cmd/ahdgraphics.
 
 The archive (internal/backend/golang/ahdruntime/guivendor/gui.tar.gz) holds:
 
-  core/<file>.go   every non-test, non-driver source file of cmd/ahdgui,
-                   byte for byte (see the driver list in cmd/ahdgui/serve.go)
-  vendor/...       `go mod vendor` output for the core's only third-party
-                   dependency, golang.org/x/image, at the exact versions
-                   cmd/ahdgui/go.mod resolves (x/image, x/text, x/sys)
+  gui/core/*.go, gui/window/*.go            cmd/ahdgui's core and window driver
+  graphics/core/*.go, graphics/window/*.go  the same for cmd/ahdgraphics
+  host/host.go                              cmd/ahdgui/host, the shared window loop
+  identity/*                                cmd/ahdidentity (name and icon)
+  vendor/...                                `go mod vendor` output for all of the
+                                            above, at the versions cmd/ahdgui/go.mod
+                                            resolves (Ebitengine, purego, x/image, ...)
 
-It is deterministic: sorted names, mode 0644, zero timestamps and owners.
-TestGUICoreArchiveMatchesTheHelper fails whenever the helper changes and this
-script has not been re-run. Run it at development time only; it needs the Go
-module cache (or network) for `go mod vendor`, which an AhdCode build never
-does.
+Each helper's serve.go names its window driver files and its process-only
+files; every other non-test file is core. Files are copied byte for byte and
+the archive is deterministic (sorted names, mode 0644, zero timestamps).
+TestGUIArchiveMatchesTheHelpers fails whenever a helper changes and this
+script has not been re-run. It runs at development time only: `go mod vendor`
+needs the Go module cache (or network), which an AhdCode build never does.
 """
 import gzip
 import io
@@ -26,39 +29,55 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HELPER = ROOT / 'cmd/ahdgui'
 OUTPUT = ROOT / 'internal/backend/golang/ahdruntime/guivendor/gui.tar.gz'
-DRIVER_FILES = {'main.go', 'window.go', 'keys.go', 'dialog_darwin.go', 'dialog_windows.go',
-                'dialog_other.go', 'dialog_fallback.go'}
-MODULES = ['golang.org/x/image', 'golang.org/x/text', 'golang.org/x/sys']
-PACKAGES = ['golang.org/x/image/draw', 'golang.org/x/image/font', 'golang.org/x/image/font/gofont/goregular',
-            'golang.org/x/image/font/opentype', 'golang.org/x/image/math/fixed']
+HELPERS = {'gui': ROOT / 'cmd/ahdgui', 'graphics': ROOT / 'cmd/ahdgraphics'}
+IDENTITY = ROOT / 'cmd/ahdidentity'
+HOST = ROOT / 'cmd/ahdgui/host/host.go'
 
 
-def core_files():
-    return sorted(p for p in HELPER.glob('*.go') if not p.name.endswith('_test.go') and p.name not in DRIVER_FILES)
+def listed(serve_text, heading):
+    match = re.search(heading + r'.*?:\n//\n//\t(.*?)\n', serve_text, re.S)
+    if not match:
+        raise SystemExit(f'serve.go does not list its {heading.lower()}')
+    return {name.strip() for name in match.group(1).split(',')}
 
 
-def pinned_versions():
-    text = (HELPER / 'go.mod').read_text()
-    versions = {}
-    for module in MODULES:
-        match = re.search(r'^\s*' + re.escape(module) + r' (v\S+)', text, re.M)
-        if not match:
-            raise SystemExit(f'{module} is not in cmd/ahdgui/go.mod')
-        versions[module] = match.group(1)
-    return versions
+def helper_files(helper):
+    serve = (helper / 'serve.go').read_text()
+    window = listed(serve, 'Window driver files')
+    process = listed(serve, 'Process files')
+    sources = sorted(p for p in helper.glob('*.go') if not p.name.endswith('_test.go'))
+    core = [p for p in sources if p.name not in window and p.name not in process]
+    return core, [p for p in sources if p.name in window]
 
 
-def vendor_tree(versions):
+def imports_of(paths):
+    found = set()
+    for path in paths:
+        text = path.read_text()
+        block = re.search(r'^import \((.*?)^\)', text, re.S | re.M)
+        lines = block.group(1).splitlines() if block else []
+        single = re.findall(r'^import (?:\w+ )?"([^"]+)"', text, re.M)
+        for line in lines:
+            match = re.search(r'"([^"]+)"', line)
+            if match:
+                found.add(match.group(1))
+        found.update(single)
+    return {p for p in found if '.' in p.split('/')[0]}
+
+
+def vendor_tree(packages):
+    gomod = (ROOT / 'cmd/ahdgui/go.mod').read_text()
+    requires = re.findall(r'^\s+((?:github\.com|golang\.org)/\S+ v\S+)', gomod, re.M)
     work = Path(tempfile.mkdtemp(prefix='ahdgui-vendor-'))
     try:
-        requires = '\n'.join(f'\t{m} {v}' for m, v in versions.items())
-        (work / 'go.mod').write_text(f'module guivendor\n\ngo 1.26\n\nrequire (\n{requires}\n)\n')
-        shutil.copy(HELPER / 'go.sum', work / 'go.sum')
-        imports = '\n'.join(f'\t_ "{p}"' for p in PACKAGES)
+        body = '\n'.join(f'\t{r}' for r in requires)
+        (work / 'go.mod').write_text(f'module guivendor\n\ngo 1.26\n\nrequire (\n{body}\n)\n')
+        shutil.copy(ROOT / 'cmd/ahdgui/go.sum', work / 'go.sum')
+        imports = '\n'.join(f'\t_ "{p}"' for p in sorted(packages))
         (work / 'main.go').write_text(f'package main\n\nimport (\n{imports}\n)\n\nfunc main() {{}}\n')
         env = dict(os.environ, GOFLAGS='-mod=mod', GOTOOLCHAIN='local')
+        subprocess.run(['go', 'mod', 'tidy'], cwd=work, env=env, check=True)
         subprocess.run(['go', 'mod', 'vendor'], cwd=work, env=env, check=True)
         files = {}
         for path in sorted((work / 'vendor').rglob('*')):
@@ -70,8 +89,23 @@ def vendor_tree(versions):
 
 
 def main():
-    entries = {f'core/{p.name}': p.read_bytes() for p in core_files()}
-    entries.update(vendor_tree(pinned_versions()))
+    entries = {}
+    sources = []
+    for name, helper in HELPERS.items():
+        core, window = helper_files(helper)
+        for path in core:
+            entries[f'{name}/core/{path.name}'] = path.read_bytes()
+        for path in window:
+            entries[f'{name}/window/{path.name}'] = path.read_bytes()
+        sources += core + window
+    entries['host/host.go'] = HOST.read_bytes()
+    sources.append(HOST)
+    identity = sorted(p for p in IDENTITY.iterdir() if p.is_file() and p.suffix in ('.go', '.png')
+                      and not p.name.endswith('_test.go'))
+    for path in identity:
+        entries[f'identity/{path.name}'] = path.read_bytes()
+    sources += [p for p in identity if p.suffix == '.go']
+    entries.update(vendor_tree(imports_of(sources)))
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w', format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(entries):
@@ -83,7 +117,6 @@ def main():
     compressed = io.BytesIO()
     with gzip.GzipFile(fileobj=compressed, mode='wb', mtime=0, compresslevel=9) as stream:
         stream.write(raw.getvalue())
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_bytes(compressed.getvalue())
     print(f'Wrote {OUTPUT.relative_to(ROOT)}: {len(entries)} files, {len(compressed.getvalue())} bytes')
 

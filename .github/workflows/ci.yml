@@ -27,6 +27,10 @@ jobs:
         run: |
           go list ./... | grep -v '^ahdcode/internal/build$' | xargs go test -count=1 -timeout 25m
 
+      - name: Test runtime packages in random order
+        # Each run prints its -test.shuffle seed; rerun a failure with it.
+        run: go test -count=1 -shuffle=on -timeout 20m ./internal/backend/golang/ahdruntime ./internal/evaluator ./internal/sqliteengine ./cmd/ahdcode
+
       - name: Run vet
         run: go vet ./...
 
@@ -118,6 +122,11 @@ jobs:
           go test -race -count=1 -timeout 20m -run 'Test(DevHTTPS|HTTPShutdown|PersistentSession|WebSocket|WebPackage|WebAssets|WebPWA)' \
             ./cmd/ahdcode ./internal/backend/golang/ahdruntime ./internal/packaging
 
+      - name: In-process runtime matrix (helper vs in-process, headless)
+        run: |
+          go test -count=1 -timeout 25m -run 'Test(GUIHelperAndInProcessModesAgree|GraphicsHelperAndInProcessModesAgree|InProcessKeepsSeveralWindowsIndependent|SQLiteHelperAndInProcessModesAgree|SQLiteAcceptanceProgramInBothModes|InProcessRejectsHelperOnlyModules|SQLiteInProcess)' \
+            ./internal/build ./internal/backend/golang/ahdruntime
+
       - name: Build and test macOS distribution artifacts (tar.gz, pkg, dmg)
         run: |
           python3 -B tooling/distribution/leak_gate.py --self-test
@@ -194,6 +203,11 @@ jobs:
           go test -race -count=1 -timeout 20m -run 'Test(DevHTTPS|HTTPShutdown|PersistentSession|WebSocket|WebPackage|WebAssets|WebPWA)' `
             ./cmd/ahdcode ./internal/backend/golang/ahdruntime ./internal/packaging
 
+      - name: In-process runtime matrix (helper vs in-process, headless)
+        run: |
+          go test -count=1 -timeout 25m -run 'Test(GUIHelperAndInProcessModesAgree|GraphicsHelperAndInProcessModesAgree|InProcessKeepsSeveralWindowsIndependent|SQLiteHelperAndInProcessModesAgree|SQLiteAcceptanceProgramInBothModes|InProcessRejectsHelperOnlyModules|SQLiteInProcess)' `
+            ./internal/build ./internal/backend/golang/ahdruntime
+
       - name: Build and verify Windows x64 installer
         run: |
           $distDir = Join-Path $env:RUNNER_TEMP 'win-dist'
@@ -264,6 +278,33 @@ jobs:
           go test -count=1 -timeout 18m -run 'Test(Check|PrivateAvatar|BasicStarter|PersistentSession|SQLite|WebPackage|WebAssets|WebPWA|Workspace|References|Rename|ResourceSymlink)' \
             ./cmd/ahdcode ./cmd/ahdsqlite ./internal/analysis ./internal/lsp ./internal/backend/golang/ahdruntime ./internal/build ./internal/packaging
           node --test internal/initweb/pwa_worker_test.cjs
+
+  real-windows:
+    name: Real windows under Xvfb (helper vs in-process)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install the X server, Mesa, and input and capture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool imagemagick libgl1 libglx-mesa0 libgl1-mesa-dri \
+            libx11-6 libxrandr2 libxcursor1 libxinerama1 libxi6 libxxf86vm1
+
+      - name: Open real windows, type, click, compare screenshots
+        env:
+          AHDCODE_TEST_REAL_WINDOWS: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" \
+            go test -count=1 -v -timeout 25m -run 'TestRealWindow' ./internal/build
 
   nested:
     name: Nested helper modules

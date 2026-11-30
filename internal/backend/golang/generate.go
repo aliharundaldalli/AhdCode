@@ -49,9 +49,9 @@ type GeneratedProgram struct {
 	// program (`ahdcode build --inprocess`) instead of running in the
 	// ahdsqlite helper, so its workspace needs the vendored engine graph.
 	LinksSQLiteEngine bool
-	// LinksGUICore reports that the ahdgui helper's core is linked into the
-	// program (the experimental headless in-process GUI), so its workspace
-	// needs the GUI core and its vendored x/image graph.
+	// LinksGUICore reports that the GUI and Graphics helpers' cores and
+	// window drivers are linked into the program (the experimental in-process
+	// GUI), so its workspace needs them and their vendored Ebitengine graph.
 	LinksGUICore bool
 }
 

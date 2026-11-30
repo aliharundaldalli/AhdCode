@@ -814,7 +814,7 @@ func configureSQLiteRuntime(program *backend.GeneratedProgram) *backend.Generate
 // The runtime still checks that the helper exists and raises GraphicsError if
 // it is missing when a Canvas is opened.
 func configureGraphicsRuntime(program *backend.GeneratedProgram) *backend.GeneratedProgram {
-	if program == nil || !program.RequiresGraphics {
+	if program == nil || !program.RequiresGraphics || program.LinksGUICore {
 		return program
 	}
 	root := findHelperRuntimeRoot("ahdgraphics", "AHDCODE_GRAPHICS_RUNTIME")

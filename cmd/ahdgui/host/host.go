@@ -1,0 +1,255 @@
+// Package host runs every window of a program built in-process inside one
+// Ebitengine game loop on the program's main thread.
+//
+// Ebitengine allows exactly one RunGame per process, on the main thread. The
+// AhdCode helpers satisfied that by running one window per process. In-process
+// there is one process for all Windows and Canvases, so the host keeps them as
+// a stack of surfaces in a single OS window: the most recently opened open
+// surface is shown and receives input; closing it reveals the one beneath.
+// That is the screen model AhdCode uses on phones, run on the desktop. The
+// window is hidden while no surface is open, and the loop ends when the
+// program does.
+//
+// The runtime hands the main thread to Main before the program starts; each
+// window driver calls Run from its session goroutine, which blocks until that
+// surface is finished, exactly as ebiten.RunGame blocks in the helper.
+package host
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+
+	"github.com/hajimehoshi/ebiten/v2"
+)
+
+// Surface is one window's game: the helpers' own window types.
+type Surface = ebiten.Game
+
+// errLibraryStopped is what a surface's panic becomes, as in the helpers.
+var errLibraryStopped = errors.New("the window library stopped")
+
+// entry is one surface on the stack.
+type entry struct {
+	game     Surface
+	activate func()
+	done     chan error
+	finished bool
+	// laidOut is set once Ebitengine has called Layout with this surface
+	// shown. Ebitengine lays a frame out before it updates and draws it, so
+	// a surface shown in the middle of a frame waits one frame: the helpers'
+	// windows compute their display scale in Layout and must not be updated
+	// or drawn before it.
+	laidOut bool
+}
+
+func (e *entry) finish(err error) {
+	if !e.finished {
+		e.finished = true
+		e.done <- err
+	}
+}
+
+// stack is the host's state, apart from Ebitengine so it can be tested
+// without a display. Every method is called with mu held.
+type stack struct {
+	mu      sync.Mutex
+	pending []*entry
+	open    []*entry
+	shown   *entry
+	failure error // set once the loop has ended; later surfaces fail with it
+}
+
+// step decides one frame: it admits pending surfaces, applies a request to
+// close the window to the top surface, and returns the surface to update and
+// draw (nil when none is open) and whether the window should be visible.
+// stop reports that the loop must end because the program has finished.
+func (s *stack) step(closing, programDone bool) (top *entry, visible, stop bool) {
+	s.open = append(s.open, s.pending...)
+	s.pending = nil
+	if closing && len(s.open) > 0 {
+		s.pop(nil)
+	}
+	if programDone {
+		for len(s.open) > 0 {
+			s.pop(nil)
+		}
+		return nil, false, true
+	}
+	if len(s.open) == 0 {
+		s.shown = nil
+		return nil, false, false
+	}
+	top = s.open[len(s.open)-1]
+	if top != s.shown {
+		s.shown = top
+		if top.activate != nil {
+			top.activate()
+		}
+	}
+	if !top.laidOut {
+		return nil, true, false
+	}
+	return top, true, false
+}
+
+// layout marks the shown surface as laid out for this frame and returns it.
+func (s *stack) layout() *entry {
+	if s.shown != nil {
+		s.shown.laidOut = true
+	}
+	return s.shown
+}
+
+// drawable is the shown surface, once it has been laid out.
+func (s *stack) drawable() *entry {
+	if s.shown != nil && s.shown.laidOut {
+		return s.shown
+	}
+	return nil
+}
+
+// pop finishes the top surface.
+func (s *stack) pop(err error) {
+	top := s.open[len(s.open)-1]
+	s.open = s.open[:len(s.open)-1]
+	top.finish(err)
+}
+
+// remove finishes one surface wherever it is (a surface whose Update ended).
+func (s *stack) remove(target *entry, err error) {
+	for index, current := range s.open {
+		if current == target {
+			s.open = append(s.open[:index], s.open[index+1:]...)
+			break
+		}
+	}
+	target.finish(err)
+}
+
+// fail ends every surface, now and later, with err.
+func (s *stack) fail(err error) {
+	s.failure = err
+	for _, current := range append(s.open, s.pending...) {
+		current.finish(err)
+	}
+	s.open, s.pending, s.shown = nil, nil, nil
+}
+
+var (
+	state       stack
+	started     = make(chan struct{})
+	startOnce   sync.Once
+	programDone atomic.Bool
+	running     atomic.Bool
+)
+
+// Main runs program on a new goroutine and keeps the calling goroutine, the
+// main thread, for the window loop. The loop starts when the first surface
+// opens; Main returns when program has returned and the loop, if it ran, has
+// ended.
+func Main(program func()) {
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		defer programDone.Store(true)
+		program()
+	}()
+	select {
+	case <-finished:
+		return
+	case <-started:
+	}
+	running.Store(true)
+	ebiten.SetWindowClosingHandled(true)
+	err := runLoop()
+	if err == nil {
+		err = errors.New("the window loop has ended")
+	}
+	state.mu.Lock()
+	state.fail(err)
+	state.mu.Unlock()
+	<-finished
+}
+
+func runLoop() (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = errLibraryStopped
+		}
+	}()
+	return ebiten.RunGame(loop{})
+}
+
+// Run shows game as the top surface and blocks until it is finished: its
+// Update returned ebiten.Termination, the user closed the window while it was
+// on top, or the program ended. activate re-applies the surface's window
+// settings (title, size, tick rate) whenever it becomes the shown surface.
+// Run fails if the loop could not start or has ended.
+func Run(game Surface, activate func()) error {
+	done := make(chan error, 1)
+	state.mu.Lock()
+	if state.failure != nil {
+		state.mu.Unlock()
+		return state.failure
+	}
+	state.pending = append(state.pending, &entry{game: game, activate: activate, done: done})
+	state.mu.Unlock()
+	startOnce.Do(func() { close(started) })
+	return <-done
+}
+
+// loop is the one game Ebitengine runs.
+type loop struct{}
+
+func (loop) Update() error {
+	state.mu.Lock()
+	top, visible, stop := state.step(running.Load() && ebiten.IsWindowBeingClosed(), programDone.Load())
+	state.mu.Unlock()
+	if stop {
+		return ebiten.Termination
+	}
+	if ebiten.IsWindowVisible() != visible {
+		ebiten.SetWindowVisible(visible)
+	}
+	if top == nil {
+		return nil
+	}
+	if err := update(top.game); err != nil {
+		state.mu.Lock()
+		if errors.Is(err, ebiten.Termination) {
+			err = nil
+		}
+		state.remove(top, err)
+		state.mu.Unlock()
+	}
+	return nil
+}
+
+func update(game Surface) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = errLibraryStopped
+		}
+	}()
+	return game.Update()
+}
+
+func (loop) Draw(screen *ebiten.Image) {
+	state.mu.Lock()
+	top := state.drawable()
+	state.mu.Unlock()
+	if top != nil {
+		top.game.Draw(screen)
+	}
+}
+
+func (loop) Layout(outsideWidth, outsideHeight int) (int, int) {
+	state.mu.Lock()
+	top := state.layout()
+	state.mu.Unlock()
+	if top == nil {
+		return max(outsideWidth, 1), max(outsideHeight, 1)
+	}
+	return top.game.Layout(outsideWidth, outsideHeight)
+}
