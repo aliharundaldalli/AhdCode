@@ -15,6 +15,7 @@ Date: 2026-11-30. Branch `feature/v3.0-mobile`. Design records:
 | `dfec3c5` | Real-window tests hold keys down |
 | `7c0c8ad` | GUI matrix compares modes directly where a script assumes Unix paths (Windows) |
 | `23e1cd3` | Real-window race test drives itself |
+| `8691639` | This report (results pending at that point) |
 
 ## What now works
 
@@ -101,9 +102,19 @@ change tests only):
 | `-race`: ahdruntime, evaluator, sqliteengine | ok |
 | nested modules `vet` + `test -race` | ok |
 | real-window tests (`AHDCODE_TEST_REAL_WINDOWS=1`) | ok (then the race test was changed; re-run 2/2 ok) |
-| `internal/build` with `-shuffle=on` | pending at the time of this commit; recorded in the next update |
+| `internal/build` with `-shuffle=on` | ok (1342 s), exit 0 |
 
-GitHub Actions: pending at the time of this commit; recorded in the next update.
+GitHub Actions (CI, not local), run 46434173022 on `23e1cd3`: **success**
+for all 16 jobs — core and static checks (with the new shuffled runtime
+step), native build suite, macOS ARM64 and Windows x64 verification and
+packaging (each now also running the headless helper/in-process matrix
+natively), Linux ARM64 and macOS x64 acceptance, the new **Real windows
+under Xvfb** job (form, several windows, dialog, Canvas parity and the
+real-window race test), the four nested helper modules under `-race`,
+targeted race, MySQL 8.4, PostgreSQL 17 and 18. Earlier runs on this phase's
+commits failed and are explained above: 46427088123 (Windows Unix-path
+dialog script; keyboard-timed race test) and 46428357841 (keyboard-timed
+race test).
 
 ## Remaining issues
 
