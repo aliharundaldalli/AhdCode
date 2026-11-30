@@ -18,15 +18,9 @@
 package sqlitevendor
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	_ "embed"
-	"errors"
-	"fmt"
-	"io"
-	"io/fs"
-	"strings"
+
+	"ahdcode/internal/backend/golang/ahdruntime/vendorarchive"
 )
 
 // Archive is vendor.tar.gz: vendor/modules.txt plus every vendored package's
@@ -55,47 +49,8 @@ golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=
 golang.org/x/sys v0.47.0/go.mod h1:4GL1E5IUh+htKOUEOaiffhrAeqysfVGipDYzABqnCmw=
 `
 
-// maxArchiveBytes bounds the decompressed archive; the pinned tree is about
-// 13 MB.
-const maxArchiveBytes = 64 << 20
-
-// Files decodes Archive into its files by name. It accepts only regular files
-// under vendor/ with clean, relative names, so a damaged archive can never
-// write outside the workspace's vendor directory.
+// Files decodes Archive into its files by name: regular files under vendor/
+// with clean, relative names only (see vendorarchive.Read).
 func Files() (map[string][]byte, error) {
-	compressed, err := gzip.NewReader(bytes.NewReader(Archive))
-	if err != nil {
-		return nil, fmt.Errorf("the embedded SQLite vendor archive is damaged: %v", err)
-	}
-	reader := tar.NewReader(compressed)
-	files := map[string][]byte{}
-	total := int64(0)
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the embedded SQLite vendor archive is damaged: %v", err)
-		}
-		if header.Typeflag != tar.TypeReg || !fs.ValidPath(header.Name) || !strings.HasPrefix(header.Name, "vendor/") {
-			return nil, fmt.Errorf("the embedded SQLite vendor archive has an unexpected entry %q", header.Name)
-		}
-		if _, seen := files[header.Name]; seen {
-			return nil, fmt.Errorf("the embedded SQLite vendor archive repeats %q", header.Name)
-		}
-		total += header.Size
-		if header.Size < 0 || total > maxArchiveBytes {
-			return nil, errors.New("the embedded SQLite vendor archive is larger than expected")
-		}
-		content, err := io.ReadAll(io.LimitReader(reader, header.Size))
-		if err != nil || int64(len(content)) != header.Size {
-			return nil, fmt.Errorf("the embedded SQLite vendor archive is truncated at %q", header.Name)
-		}
-		files[header.Name] = content
-	}
-	if _, ok := files["vendor/modules.txt"]; !ok {
-		return nil, errors.New("the embedded SQLite vendor archive has no vendor/modules.txt")
-	}
-	return files, nil
+	return vendorarchive.Read(Archive, "SQLite vendor", "vendor/")
 }

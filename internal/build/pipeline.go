@@ -1,7 +1,9 @@
 package build
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +16,7 @@ import (
 	backend "ahdcode/internal/backend/golang"
 	"ahdcode/internal/backend/golang/ahdruntime/bcryptvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/codesvendor"
+	"ahdcode/internal/backend/golang/ahdruntime/guivendor"
 	"ahdcode/internal/backend/golang/ahdruntime/mysqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/postgresqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/sqlitevendor"
@@ -253,24 +256,45 @@ func workspaceVendorTrees(program *backend.GeneratedProgram) []vendorTree {
 	if program != nil && program.LinksSQLiteEngine {
 		trees = append(trees, vendorTree{archived: sqlitevendor.Files, requires: sqlitevendor.Requires, sum: sqlitevendor.GoSum})
 	}
+	if program != nil && program.LinksGUICore {
+		trees = append(trees, vendorTree{archived: guivendor.Files, requires: guivendor.Requires, sum: guivendor.GoSum})
+	}
 	return trees
 }
 
 // composedGoMod is the go.mod for a workspace that vendors more than one
-// tree: every tree's require lines in one sorted block.
+// tree: every tree's require lines in one sorted block. Trees may share a
+// module at the same version (the GUI core's x/text and x/sys are also in the
+// PostgreSQL and SQLite trees); it is required once, directly if any tree
+// requires it directly.
 func composedGoMod(trees []vendorTree) string {
-	var requires []string
+	chosen := map[string]string{}
 	for _, tree := range trees {
-		requires = append(requires, tree.requires...)
+		for _, requirement := range tree.requires {
+			module := strings.Fields(requirement)[0]
+			if previous, seen := chosen[module]; !seen || strings.HasSuffix(previous, "// indirect") {
+				chosen[module] = requirement
+			}
+		}
+	}
+	requires := make([]string, 0, len(chosen))
+	for _, requirement := range chosen {
+		requires = append(requires, requirement)
 	}
 	sort.Strings(requires)
 	return workspaceModule + "\nrequire (\n\t" + strings.Join(requires, "\n\t") + "\n)\n"
 }
 
 func composedGoSum(trees []vendorTree) string {
+	seen := map[string]bool{}
 	var lines []string
 	for _, tree := range trees {
-		lines = append(lines, strings.Split(strings.TrimSpace(tree.sum), "\n")...)
+		for _, line := range strings.Split(strings.TrimSpace(tree.sum), "\n") {
+			if !seen[line] {
+				seen[line] = true
+				lines = append(lines, line)
+			}
+		}
 	}
 	sort.Strings(lines)
 	return strings.Join(lines, "\n") + "\n"
@@ -281,59 +305,138 @@ func composedGoSum(trees []vendorTree) string {
 // development time. Nothing here regenerates or refetches a tree: it is a
 // plain file copy of source embedded into the ahdcode binary itself. Each tree
 // carries its own vendor/modules.txt; their module sections are merged in
-// module-path order, the order `go mod vendor` writes.
+// module-path order, the order `go mod vendor` writes. A module two trees
+// share must be the same version with identical files; its package lists are
+// united. Anything else is an error, never a silent choice.
 func writeVendorTrees(directory string, trees []vendorTree) error {
+	files := map[string][]byte{}
 	var sections []string
+	add := func(name string, content []byte) error {
+		if name == "vendor/modules.txt" {
+			sections = append(sections, vendorModuleSections(string(content))...)
+			return nil
+		}
+		if previous, seen := files[name]; seen && !bytes.Equal(previous, content) {
+			return fmt.Errorf("two vendored trees disagree about %s", name)
+		}
+		files[name] = content
+		return nil
+	}
 	for _, tree := range trees {
 		if tree.archived != nil {
-			files, err := tree.archived()
+			archived, err := tree.archived()
 			if err != nil {
 				return err
 			}
-			names := make([]string, 0, len(files))
-			for name := range files {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				if name == "vendor/modules.txt" {
-					sections = append(sections, vendorModuleSections(string(files[name]))...)
-					continue
-				}
-				target := filepath.Join(directory, filepath.FromSlash(name))
-				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-					return err
-				}
-				if err := os.WriteFile(target, files[name], 0o600); err != nil {
+			for name, content := range archived {
+				if err := add(name, content); err != nil {
 					return err
 				}
 			}
 			continue
 		}
 		err := fs.WalkDir(tree.files, "vendor", func(path string, entry fs.DirEntry, err error) error {
-			if err != nil {
+			if err != nil || entry.IsDir() {
 				return err
-			}
-			target := filepath.Join(directory, path)
-			if entry.IsDir() {
-				return os.MkdirAll(target, 0o755)
 			}
 			content, err := tree.files.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			if path == "vendor/modules.txt" {
-				sections = append(sections, vendorModuleSections(string(content))...)
-				return nil
-			}
-			return os.WriteFile(target, content, 0o600)
+			return add(path, content)
 		})
 		if err != nil {
 			return err
 		}
 	}
-	sort.Strings(sections)
-	return os.WriteFile(filepath.Join(directory, "vendor", "modules.txt"), []byte(strings.Join(sections, "")), 0o600)
+	modules, err := mergeVendorModuleSections(sections)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		target := filepath.Join(directory, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, files[name], 0o600); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(directory, "vendor"), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(directory, "vendor", "modules.txt"), []byte(modules), 0o600)
+}
+
+// mergeVendorModuleSections joins modules.txt sections from several trees.
+// Sections for the same "# module version" header are united: their "##"
+// lines must agree and their package lines are combined and sorted. The
+// same module at two versions cannot be composed.
+func mergeVendorModuleSections(sections []string) (string, error) {
+	type section struct {
+		marks    string
+		packages map[string]bool
+	}
+	merged := map[string]*section{}
+	versions := map[string]string{}
+	for _, text := range sections {
+		lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+		header := lines[0]
+		fields := strings.Fields(strings.TrimPrefix(header, "# "))
+		if len(fields) >= 2 {
+			if version, seen := versions[fields[0]]; seen && version != fields[1] {
+				return "", fmt.Errorf("vendored trees need %s at both %s and %s", fields[0], version, fields[1])
+			}
+			versions[fields[0]] = fields[1]
+		}
+		var marks []string
+		packages := map[string]bool{}
+		for _, line := range lines[1:] {
+			if strings.HasPrefix(line, "## ") {
+				marks = append(marks, line)
+			} else if line != "" {
+				packages[line] = true
+			}
+		}
+		current, seen := merged[header]
+		if !seen {
+			merged[header] = &section{marks: strings.Join(marks, "\n"), packages: packages}
+			continue
+		}
+		if current.marks != strings.Join(marks, "\n") {
+			return "", fmt.Errorf("vendored trees disagree about %s", header)
+		}
+		for name := range packages {
+			current.packages[name] = true
+		}
+	}
+	headers := make([]string, 0, len(merged))
+	for header := range merged {
+		headers = append(headers, header)
+	}
+	sort.Strings(headers)
+	var output strings.Builder
+	for _, header := range headers {
+		current := merged[header]
+		output.WriteString(header + "\n")
+		if current.marks != "" {
+			output.WriteString(current.marks + "\n")
+		}
+		names := make([]string, 0, len(current.packages))
+		for name := range current.packages {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			output.WriteString(name + "\n")
+		}
+	}
+	return output.String(), nil
 }
 
 // vendorModuleSections splits a vendor/modules.txt into one section per
@@ -471,7 +574,7 @@ func BuildProgramWith(entryPath, outputPath string, options Options) (string, Re
 	// can actually launch.
 	outputPath = ExecutablePath(outputPath)
 	if options.InProcess {
-		program, failures := ConfigureInProcess(result.Program)
+		program, failures := configureInProcess(result.Program, options)
 		if len(failures) != 0 {
 			result.Diagnostics = append(result.Diagnostics, failures...)
 			return "", result
@@ -733,7 +836,8 @@ func configureGraphicsRuntime(program *backend.GeneratedProgram) *backend.Genera
 // of its own: the Plot viewer's Save asks ahdgui for the save dialog, and a
 // program compiled to a temporary directory has no other way to find it.
 func configureGUIRuntime(program *backend.GeneratedProgram) *backend.GeneratedProgram {
-	if program == nil || (!program.RequiresGUI && !program.RequiresPlot) {
+	// A linked GUI core needs no helper, so no installation path is recorded.
+	if program == nil || (!program.RequiresGUI && !program.RequiresPlot) || program.LinksGUICore {
 		return program
 	}
 	root := findHelperRuntimeRoot("ahdgui", "AHDCODE_GUI_RUNTIME")

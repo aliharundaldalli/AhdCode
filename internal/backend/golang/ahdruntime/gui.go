@@ -282,13 +282,18 @@ func AhdGUIWindowOpen(title string, width, height int64) (int64, string) {
 		}
 		script = json.RawMessage(text)
 	}
-	path, err := ahdGUIDiscoverRuntime()
-	if err != nil {
-		return 0, err.Error()
-	}
-	link, err := ahdStartHelper(path, ahdGUIMaxLineBytes)
-	if err != nil {
-		return 0, "could not start the GUI window helper"
+	var link *ahdHelperLink
+	if ahdGUIInProcess != nil {
+		link = ahdStartInProcessLink(ahdGUIInProcess, ahdGUIMaxLineBytes)
+	} else {
+		path, err := ahdGUIDiscoverRuntime()
+		if err != nil {
+			return 0, err.Error()
+		}
+		link, err = ahdStartHelper(path, ahdGUIMaxLineBytes)
+		if err != nil {
+			return 0, "could not start the GUI window helper"
+		}
 	}
 	window := &ahdGUIWindow{link: link, usable: true, alive: true, headless: headless,
 		buttons: map[int64]func(){}, menus: map[int64]func(){}, menuChecked: map[int64]bool{}, changes: map[int64]func(ahdGUIEvent){}, finals: map[int64]ahdGUIValue{},

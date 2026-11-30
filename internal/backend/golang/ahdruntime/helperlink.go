@@ -27,8 +27,10 @@ import (
 // never blocks on the queue, and it reaps the process when the output ends,
 // so no helper is left as a zombie.
 type ahdHelperLink struct {
-	process *exec.Cmd
+	process *exec.Cmd // nil for an in-process session
 	input   io.WriteCloser
+	// abandon ends an in-process session's streams; nil for a process.
+	abandon func()
 
 	responses chan []byte
 	events    *ahdEventQueue
@@ -177,6 +179,37 @@ func ahdStartHelper(path string, maxLine int) (*ahdHelperLink, error) {
 	return link, nil
 }
 
+// ahdGUIInProcess is the GUI helper's core when it is linked into this
+// program (an in-process build), and nil when every Window and dialog runs
+// in an ahdgui helper process. The function serves one session, exactly as
+// the helper does over its standard streams, and returns its exit code.
+var ahdGUIInProcess func(input io.Reader, output io.Writer) int
+
+// ahdStartInProcessLink connects a link to a session served in this process.
+// Everything above the transport -- ids, the event queue, callbacks, close --
+// is the code the helper process uses. When the session ends, or fails, its
+// output closes and the link reports the helper gone, as for a process.
+func ahdStartInProcessLink(serve func(io.Reader, io.Writer) int, maxLine int) *ahdHelperLink {
+	requestReader, requestWriter := io.Pipe()
+	responseReader, responseWriter := io.Pipe()
+	stopped := errors.New("the in-process GUI session ended")
+	link := &ahdHelperLink{input: requestWriter, responses: make(chan []byte),
+		events: newAhdEventQueue(), stop: make(chan struct{}), exited: make(chan struct{}), maxLine: maxLine,
+		abandon: func() {
+			_ = requestReader.CloseWithError(stopped)
+			_ = responseWriter.CloseWithError(stopped)
+		}}
+	go func() {
+		defer link.abandon()
+		// A defect in the session must not end the program; the link
+		// then reports the session gone, like a helper that crashed.
+		defer func() { _ = recover() }()
+		serve(requestReader, responseWriter)
+	}()
+	go link.read(responseReader)
+	return link
+}
+
 var (
 	ahdEventPrefix  = []byte(`{"event":`)
 	ahdClosedPrefix = []byte(`{"event":"closed"`)
@@ -203,7 +236,9 @@ func (l *ahdHelperLink) read(output io.Reader) {
 			// Draining the rest lets the helper exit instead of blocking on a
 			// full pipe, and then the process is reaped.
 			_, _ = io.Copy(io.Discard, reader)
-			_ = l.process.Wait()
+			if l.process != nil {
+				_ = l.process.Wait()
+			}
 			close(l.exited)
 			return
 		}
@@ -283,7 +318,13 @@ func (l *ahdHelperLink) shutdown(grace time.Duration) {
 		select {
 		case <-l.exited:
 		case <-time.After(grace):
-			_ = l.process.Process.Kill()
+			if l.process != nil {
+				_ = l.process.Process.Kill()
+			} else {
+				// An in-process session cannot be killed; ending its
+				// streams makes it stop at its next read or write.
+				l.abandon()
+			}
 			<-l.exited
 		}
 	})

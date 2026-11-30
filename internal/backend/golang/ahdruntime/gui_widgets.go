@@ -649,15 +649,21 @@ func AhdGUIDialog(kind, title, text, name string, extensions []string) (AhdGUIDi
 		}
 		value.Headless, value.Answer = true, answers[index]
 	}
-	path, err := ahdGUIDiscoverRuntime()
-	if err != nil {
-		return AhdGUIDialogResult{}, err.Error()
-	}
 	// Output written before the dialog must be visible while it is open.
-	AhdFlush()
-	link, err := ahdStartHelper(path, ahdGUIMaxLineBytes)
-	if err != nil {
-		return AhdGUIDialogResult{}, "could not start the GUI dialog helper"
+	var link *ahdHelperLink
+	if ahdGUIInProcess != nil {
+		AhdFlush()
+		link = ahdStartInProcessLink(ahdGUIInProcess, ahdGUIMaxLineBytes)
+	} else {
+		path, err := ahdGUIDiscoverRuntime()
+		if err != nil {
+			return AhdGUIDialogResult{}, err.Error()
+		}
+		AhdFlush()
+		link, err = ahdStartHelper(path, ahdGUIMaxLineBytes)
+		if err != nil {
+			return AhdGUIDialogResult{}, "could not start the GUI dialog helper"
+		}
 	}
 	defer link.shutdown(ahdGUICloseTimeout)
 	// The user may take as long as they like.

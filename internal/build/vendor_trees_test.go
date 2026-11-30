@@ -12,6 +12,7 @@ import (
 	backend "ahdcode/internal/backend/golang"
 	"ahdcode/internal/backend/golang/ahdruntime/bcryptvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/codesvendor"
+	"ahdcode/internal/backend/golang/ahdruntime/guivendor"
 	"ahdcode/internal/backend/golang/ahdruntime/mysqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/postgresqlvendor"
 	"ahdcode/internal/backend/golang/ahdruntime/sqlitevendor"
@@ -32,13 +33,14 @@ func embeddedTrees() []embeddedTree {
 		{"websocket", websocketvendor.Vendor, websocketvendor.Requires, websocketvendor.GoSum},
 		{"postgresql", postgresqlvendor.Vendor, postgresqlvendor.Requires, postgresqlvendor.GoSum},
 		{"bcrypt", bcryptvendor.Vendor, bcryptvendor.Requires, bcryptvendor.GoSum},
-		{"sqlite", sqliteVendorFS(), sqlitevendor.Requires, sqlitevendor.GoSum},
+		{"sqlite", archiveFS(sqlitevendor.Files), sqlitevendor.Requires, sqlitevendor.GoSum},
+		{"gui", archiveFS(guivendor.Files), guivendor.Requires, guivendor.GoSum},
 	}
 }
 
-// sqliteVendorFS presents the archived SQLite tree like the embedded ones.
-func sqliteVendorFS() fs.ReadFileFS {
-	files, err := sqlitevendor.Files()
+// archiveFS presents an archived tree like the embedded ones.
+func archiveFS(read func() (map[string][]byte, error)) fs.ReadFileFS {
+	files, err := read()
 	if err != nil {
 		panic(err)
 	}
@@ -50,9 +52,10 @@ func sqliteVendorFS() fs.ReadFileFS {
 }
 
 // Every embedded tree is self-consistent -- each module in modules.txt has a
-// require line and a go.sum entry -- and no module appears in two trees, so
-// composing any combination into one workspace can never list a module twice.
-func TestEmbeddedVendorTreesAreConsistentAndDisjoint(t *testing.T) {
+// require line and a go.sum entry -- and a module that appears in two trees
+// appears at the same version, so any combination composes into one
+// workspace (writeVendorTrees merges such a module's package lists).
+func TestEmbeddedVendorTreesAreConsistent(t *testing.T) {
 	owners := map[string]string{}
 	for _, tree := range embeddedTrees() {
 		modules, err := tree.files.ReadFile("vendor/modules.txt")
@@ -68,10 +71,10 @@ func TestEmbeddedVendorTreesAreConsistentAndDisjoint(t *testing.T) {
 				t.Fatalf("%s tree has a malformed module line %q", tree.name, line)
 			}
 			path, version := fields[0], fields[1]
-			if owner, seen := owners[path]; seen {
-				t.Fatalf("module %s is vendored by both the %s and %s trees", path, owner, tree.name)
+			if owner, seen := owners[path]; seen && owner != version {
+				t.Fatalf("module %s is vendored at %s and at %s (%s tree)", path, owner, version, tree.name)
 			}
-			owners[path] = tree.name
+			owners[path] = version
 			required := false
 			for _, requirement := range tree.requires {
 				if strings.HasPrefix(requirement, path+" "+version) {
@@ -109,12 +112,14 @@ import (
 	_ "github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/ncruces/go-sqlite3"
 	_ "golang.org/x/crypto/bcrypt"
+	_ "golang.org/x/image/font/opentype"
+	_ "golang.org/x/text/encoding/charmap"
 )
 
 func main() { fmt.Println("offline") }
 `}},
 		RequiresMySQL: true, RequiresCodes: true, RequiresWebSocket: true, RequiresPostgreSQL: true, RequiresBcrypt: true,
-		LinksSQLiteEngine: true,
+		LinksSQLiteEngine: true, LinksGUICore: true,
 	}
 	workspace, diagnostics := NewWorkspace(program)
 	if len(diagnostics) != 0 {
@@ -197,5 +202,21 @@ func TestSQLiteVendorMatchesTheMainModule(t *testing.T) {
 	}
 	if _, ok := files["vendor/github.com/ncruces/go-sqlite3/conn.go"]; !ok {
 		t.Fatal("the archive lacks the go-sqlite3 package")
+	}
+}
+
+// Shared modules merge; the same module at two versions is refused.
+func TestMergeVendorModuleSections(t *testing.T) {
+	merged, err := mergeVendorModuleSections([]string{
+		"# golang.org/x/sys v0.47.0\n## explicit; go 1.25.0\ngolang.org/x/sys/unix\n",
+		"# example.com/a v1.0.0\n## explicit\nexample.com/a\n",
+		"# golang.org/x/sys v0.47.0\n## explicit; go 1.25.0\ngolang.org/x/sys/cpu\n",
+	})
+	want := "# example.com/a v1.0.0\n## explicit\nexample.com/a\n# golang.org/x/sys v0.47.0\n## explicit; go 1.25.0\ngolang.org/x/sys/cpu\ngolang.org/x/sys/unix\n"
+	if err != nil || merged != want {
+		t.Fatalf("merged %q, %v\nwant %q", merged, err, want)
+	}
+	if _, err := mergeVendorModuleSections([]string{"# golang.org/x/sys v0.47.0\n", "# golang.org/x/sys v0.48.0\n"}); err == nil {
+		t.Fatal("two versions of one module were composed")
 	}
 }

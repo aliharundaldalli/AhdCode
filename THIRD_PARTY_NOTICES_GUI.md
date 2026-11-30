@@ -9,6 +9,15 @@ libraries below is linked into the `ahdcode` CLI, into its runtime, or into any
 program compiled with AhdCode; a compiled program only starts an installed
 helper. Every license below is permissive.
 
+Exception, experimental and not offered on the command line: a program
+built with AhdCode's in-process GUI prototype (`build.Options.InProcessHeadlessGUI`,
+v3.0 development) links `cmd/ahdgui`'s engine-independent core instead of
+starting the helper. That core uses no Ebitengine, purego, or hideconsole; it
+links only `golang.org/x/image` v0.45.0 with the `golang.org/x/text` v0.41.0 and
+`golang.org/x/sys` v0.47.0 packages it needs (all BSD 3-Clause, Copyright The
+Go Authors), embedded with their `LICENSE` files in AhdCode's
+`guivendor` archive. Such a program carries these notices.
+
 The versions are frozen in each module's `go.mod` and `go.sum` and change only
 through a deliberate AhdCode commit. Both helpers use exactly the same modules
 and versions; they are the Graphics helper's (see
