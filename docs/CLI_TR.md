@@ -20,6 +20,7 @@ ahdcode migrate up --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate down --db <file> [--dir <directory>] [--steps <n>] [--driver sqlite]
 ahdcode build <entry.ahd> [-o <output>] [--inprocess]
 ahdcode check <entry.ahd> [--format text|json]
+ahdcode doctor mobile
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
                 [--inprocess]
@@ -49,6 +50,13 @@ uygulaması yapar: derlenmiş programı ve yalnızca kullandığı AhdCode
 yardımcılarını içeren bir macOS `.app`'i ya da bir Windows veya Linux klasörü
 ve arşivi; böylece AhdCode kurulu olmadan çalışır. Bkz.
 [Paketleme](PACKAGING_TR.md).
+
+`doctor mobile` (v3.0 geliştirmesi) Android ve iOS derleme araçlarını
+raporlar: Go, bir JDK, Android SDK (`ANDROID_HOME` ya da platformun varsayılan
+klasörü) ile platform-tools, bir platform ve build-tools, NDK
+(`ANDROID_NDK_HOME` ya da SDK'nın `ndk` klasöründeki en yenisi) ve macOS'ta
+Xcode. Hiçbir şey kurmaz ya da değiştirmez; Android araç zinciri eksikken 1
+koduyla çıkar. Android paketlemesinin kendisi henüz yoktur.
 
 `build` ve `package` için `--inprocess` (deneysel, v3.0 geliştirmesi), SQLite
 motorunu `ahdsqlite` yardımcı süreci yerine programın içine bağlar. Hâlâ

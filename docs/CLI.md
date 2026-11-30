@@ -20,6 +20,7 @@ ahdcode migrate up --db <file> [--dir <directory>] [--driver sqlite]
 ahdcode migrate down --db <file> [--dir <directory>] [--steps <n>] [--driver sqlite]
 ahdcode build <entry.ahd> [-o <output>] [--inprocess]
 ahdcode check <entry.ahd> [--format text|json]
+ahdcode doctor mobile
 ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                 [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
                 [--inprocess]
@@ -48,6 +49,13 @@ snapshot for this version. Those files are not runtime. Next:
 module: a macOS `.app`, or a Windows or Linux folder and archive, holding the
 compiled program and only the AhdCode helpers it uses, so it runs without
 AhdCode installed. See [Packaging](PACKAGING.md).
+
+`doctor mobile` (v3.0 development) reports the Android and iOS build tools:
+Go, a JDK, the Android SDK (`ANDROID_HOME` or the platform's default folder)
+with platform-tools, a platform and build-tools, the NDK
+(`ANDROID_NDK_HOME` or the newest under the SDK's `ndk` folder), and Xcode on
+macOS. It installs and changes nothing, and exits 1 while the Android
+toolchain is incomplete. Android packaging itself is not available yet.
 
 `--inprocess` (experimental, v3.0 development) on `build` and `package` links
 the SQLite engine into the program instead of using the `ahdsqlite` helper
