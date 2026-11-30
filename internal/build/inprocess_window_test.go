@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -178,6 +179,13 @@ func (live *liveProgram) screenshot(id string) *image.RGBA {
 	decoded, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		live.t.Fatal(err)
+	}
+	// CI keeps the screenshots as evidence for review.
+	if directory := os.Getenv("AHDCODE_TEST_SCREENSHOT_DIR"); directory != "" {
+		name := strings.NewReplacer("/", "-", " ", "_").Replace(live.t.Name()) + ".png"
+		if err := os.MkdirAll(directory, 0o755); err == nil {
+			_ = os.WriteFile(filepath.Join(directory, name), data, 0o644)
+		}
 	}
 	bounds := decoded.Bounds()
 	rgba := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
@@ -430,5 +438,88 @@ func TestRealWindowsUnderTheRaceDetector(t *testing.T) {
 	out := live.finish()
 	if strings.Contains(out, "DATA RACE") || !strings.HasSuffix(out, "saved 10\n") {
 		t.Fatalf("output:\n%s", out)
+	}
+}
+
+// requireDisplay is requireRealWindows for tests that drive themselves and
+// need no input or capture tools, so they also run on macOS and Windows.
+func requireDisplay(t *testing.T) {
+	t.Helper()
+	if os.Getenv("AHDCODE_TEST_REAL_WINDOWS") != "1" {
+		t.Skip("set AHDCODE_TEST_REAL_WINDOWS=1 with a display to open real windows")
+	}
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		t.Fatal("AHDCODE_TEST_REAL_WINDOWS=1 needs DISPLAY or WAYLAND_DISPLAY")
+	}
+}
+
+// realSelfDrivenProgram opens real windows one after another and closes
+// each from its own timer: a GUI Window, then a Canvas, then a GUI Window
+// again. In-process this exercises the main-thread hand-over, the window
+// loop hiding while nothing is open and showing again, and timers in both
+// modules; it needs no input, so it runs on every desktop OS.
+const realSelfDrivenProgram = `bring GUI
+bring Graphics
+from GUI bring (Window, Container, Label)
+from Graphics bring Canvas
+window: Window := GUI.window(title: "SelfGUI", width: 300, height: 120)
+form: Container := window.column()
+status: Label := form.label("start")
+guiTicks: Int := 0
+guiStep: Function := () -> Nothing uses [@guiTicks, @status, @window] {
+    guiTicks = guiTicks + 1
+    status.setText("tick {guiTicks}")
+    if guiTicks == 5 {
+        window.close()
+    }
+}
+window.every(40, guiStep)
+window.wait()
+write("window {status.text()} open={window.isOpen()}")
+canvas: Canvas := Graphics.open(width: 160, height: 120, title: "SelfCanvas", background: "white")
+canvasTicks: Int := 0
+canvasStep: Function := () -> Nothing uses [@canvasTicks, @canvas] {
+    canvasTicks = canvasTicks + 1
+    canvas.circle(0, 0, canvasTicks * 5)
+    if canvasTicks == 5 {
+        canvas.close()
+    }
+}
+canvas.every(40, canvasStep)
+canvas.wait()
+write("canvas {canvasTicks} open={canvas.isOpen()}")
+again: Window := GUI.window(title: "SelfAgain", width: 200, height: 80)
+againForm: Container := again.column()
+againForm.label("again")
+againTicks: Int := 0
+againStep: Function := () -> Nothing uses [@againTicks, @again] {
+    againTicks = againTicks + 1
+    if againTicks == 3 {
+        again.close()
+    }
+}
+again.every(40, againStep)
+again.wait()
+write("again {againTicks} open={again.isOpen()}")
+`
+
+func TestRealWindowSelfDrivenModesAgree(t *testing.T) {
+	requireDisplay(t)
+	realWindowMu.Lock()
+	defer realWindowMu.Unlock()
+	want := "window tick 5 open=false\ncanvas 5 open=false\nagain 3 open=false\n"
+	for _, mode := range windowModes {
+		t.Run(mode.name, func(t *testing.T) {
+			useHeadlessGUI(t, "")
+			useHeadlessGraphics(t)
+			for _, name := range []string{"AHDCODE_GUI_HEADLESS", "AHDCODE_GUI_HEADLESS_EVENTS", "AHDCODE_GRAPHICS_HEADLESS"} {
+				t.Setenv(name, "")
+			}
+			executable := buildWindowProgramIn(t, mode.inProcess, realSelfDrivenProgram)
+			live := startLive(t, executable)
+			if out := live.finish(); out != want {
+				t.Fatalf("output %q, want %q", out, want)
+			}
+		})
 	}
 }

@@ -302,9 +302,44 @@ jobs:
       - name: Open real windows, type, click, compare screenshots
         env:
           AHDCODE_TEST_REAL_WINDOWS: "1"
+          AHDCODE_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/screenshots
         run: |
           xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" \
             go test -count=1 -v -timeout 25m -run 'TestRealWindow' ./internal/build
+
+      - name: Keep the screenshots for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-window-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: warn
+
+  real-windows-macos-windows:
+    # Exploratory: hosted runners may or may not let a job open windows.
+    # The result is reported either way; it does not block the workflow.
+    name: Real windows, self-driven (${{ matrix.os }}, exploratory)
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Open real windows in helper and in-process mode
+        env:
+          AHDCODE_TEST_REAL_WINDOWS: "1"
+        run: go test -count=1 -v -timeout 25m -run TestRealWindowSelfDrivenModesAgree ./internal/build
 
   nested:
     name: Nested helper modules
