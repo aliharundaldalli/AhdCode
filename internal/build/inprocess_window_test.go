@@ -114,14 +114,32 @@ func (live *liveProgram) window(title string) string {
 	return ""
 }
 
+// keys presses each key the way a person does: down, held, up. The windows
+// sample key state once per frame, so a press and release sent together can
+// fall between two frames of a slow (for example -race) program and be lost.
 func (live *liveProgram) keys(keys ...string) {
 	live.t.Helper()
 	for _, key := range keys {
-		if _, err := xtool("xdotool", "key", key); err != nil {
+		if _, err := xtool("xdotool", "keydown", key); err != nil {
+			live.t.Fatal(err)
+		}
+		time.Sleep(150 * time.Millisecond)
+		if _, err := xtool("xdotool", "keyup", key); err != nil {
 			live.t.Fatal(err)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// openWindows names the visible windows, for a failure report.
+func openWindows() string {
+	found, _ := xtool("xdotool", "search", "--onlyvisible", "--name", ".")
+	var names []string
+	for _, id := range strings.Fields(string(found)) {
+		name, _ := xtool("xdotool", "getwindowname", id)
+		names = append(names, strings.TrimSpace(string(name)))
+	}
+	return strings.Join(names, ", ")
 }
 
 func (live *liveProgram) typeText(text string) {
@@ -180,8 +198,8 @@ func (live *liveProgram) finish() string {
 		if err != nil {
 			live.t.Fatalf("program failed: %v\n%s", err, live.output.String())
 		}
-	case <-time.After(30 * time.Second):
-		live.t.Fatalf("the program did not end\n%s", live.output.String())
+	case <-time.After(60 * time.Second):
+		live.t.Fatalf("the program did not end; visible windows: [%s]\n%s", openWindows(), live.output.String())
 	}
 	return live.output.String()
 }
