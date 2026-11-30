@@ -53,6 +53,9 @@ type ExecutionResult struct {
 }
 
 func New(input *bufio.Reader, output io.Writer, cwd string) *Session {
+	// The application lifecycle is process-wide in the runtime; a new
+	// session is a new program and starts running, with no handlers.
+	ahdruntime.AhdLifecycleReset()
 	if input == nil {
 		input = bufio.NewReader(strings.NewReader(""))
 	}

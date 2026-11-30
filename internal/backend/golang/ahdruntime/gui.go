@@ -1203,8 +1203,16 @@ func AhdGUIWait(handle int64) string {
 	}
 	window.startTasks()
 	defer ahdGUIJoinTasks(handle)
+	var hold ahdLifecycleHold
 	for {
-		line, kind := window.link.events.next(window.link.exited)
+		// Events held while the application was paused come first, in
+		// order, once it runs again; a headless script already advanced
+		// past them.
+		line, replayed := hold.release()
+		kind := ahdEventLine
+		if !replayed {
+			line, kind = window.link.events.next(window.link.exited)
+		}
 		window.mu.Lock()
 		alive := window.alive
 		stale := !window.headless && window.link.events.closedPending()
@@ -1238,13 +1246,34 @@ func AhdGUIWait(handle int64) string {
 			window.mu.Unlock()
 			return "the GUI window helper sent an invalid event"
 		}
+		lifecycle := event.Event == "pause" || event.Event == "resume"
+		if !lifecycle && !replayed && hold.keep(line) {
+			// The application is paused: hold the event, but let a
+			// headless script go on to its resume.
+			advanceHeld := window.headless && event.Event != "task" && window.alive
+			if advanceHeld {
+				_, problem = window.request(ahdGUIRequest{Op: "next"}, ahdGUIRequestTimeout)
+			}
+			window.mu.Unlock()
+			if advanceHeld && problem != "" {
+				return problem
+			}
+			continue
+		}
 		var callback func()
 		var ticks []func()
-		advance := true
+		advance := !replayed
 		sorted := false
 		switch {
 		case event.Event == "tick":
 			ticks = window.dueTimers(event.Timer)
+		case lifecycle:
+			callback = ahdLifecycleEvent(event.Event)
+			if callback == nil {
+				// No change of state, or no handler: nothing runs, but a
+				// headless script still moves on.
+				callback = func() {}
+			}
 		case event.Event == "task":
 			advance = false
 			if handler := window.taskHandler(event.Task); handler != nil && !window.taskCancelled(event.Task) {

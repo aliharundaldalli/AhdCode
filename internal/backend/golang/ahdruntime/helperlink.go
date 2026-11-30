@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -177,6 +178,104 @@ func ahdStartHelper(path string, maxLine int) (*ahdHelperLink, error) {
 		events: newAhdEventQueue(), stop: make(chan struct{}), exited: make(chan struct{}), maxLine: maxLine}
 	go link.read(output)
 	return link, nil
+}
+
+// The application lifecycle: pause and resume.
+//
+// On a phone the platform pauses the whole application (another app comes to
+// the front, the screen locks) and later resumes it; a desktop never does. A
+// pause or resume reaches the program as an event from any Window or Canvas
+// session, so GUI and Graphics share this one source, and it is delivered in
+// order with the other events of the Window or Canvas that is waiting. Only a
+// change of state counts: a second pause while paused, or a resume while
+// running, runs nothing, so a platform event that every session reports runs
+// each handler once. While paused, timers post no ticks (a missed tick is not
+// replayed) and the waiting Window or Canvas holds every other event, in
+// order, until the resume, whose handler runs first (ahdLifecycleHold). The
+// closed notice always passes.
+var ahdLifecycle struct {
+	sync.Mutex
+	onPause, onResume func()
+}
+
+// ahdLifecyclePaused is read by timers and wait loops without the lock.
+var ahdLifecyclePaused atomic.Bool
+
+// ahdLifecycleHold holds the events a waiting Window or Canvas receives while
+// the application is paused. Each wait loop has its own.
+type ahdLifecycleHold struct{ held [][]byte }
+
+// keep records an event that arrived while paused; it reports false when
+// the application is running and the event should be handled now.
+func (h *ahdLifecycleHold) keep(line []byte) bool {
+	if !ahdLifecyclePaused.Load() {
+		return false
+	}
+	h.held = append(h.held, line)
+	return true
+}
+
+// release returns the oldest held event once the application runs again.
+func (h *ahdLifecycleHold) release() ([]byte, bool) {
+	if ahdLifecyclePaused.Load() || len(h.held) == 0 {
+		return nil, false
+	}
+	line := h.held[0]
+	h.held = h.held[1:]
+	return line, true
+}
+
+// AhdGUIOnPause registers the application's pause handler, replacing any
+// earlier one.
+func AhdGUIOnPause(handler func()) string {
+	if handler == nil {
+		return "GUI.onPause needs a Function"
+	}
+	ahdLifecycle.Lock()
+	ahdLifecycle.onPause = handler
+	ahdLifecycle.Unlock()
+	return ""
+}
+
+// AhdGUIOnResume registers the application's resume handler, replacing any
+// earlier one.
+func AhdGUIOnResume(handler func()) string {
+	if handler == nil {
+		return "GUI.onResume needs a Function"
+	}
+	ahdLifecycle.Lock()
+	ahdLifecycle.onResume = handler
+	ahdLifecycle.Unlock()
+	return ""
+}
+
+func AhdGUIOnPauseChecked(handler func())  { AhdGUICheck(AhdGUIOnPause(handler)) }
+func AhdGUIOnResumeChecked(handler func()) { AhdGUICheck(AhdGUIOnResume(handler)) }
+
+// AhdLifecycleReset forgets the handlers and the paused state. A compiled
+// program starts that way; the evaluator calls it for every new session,
+// since several programs can run in one process there.
+func AhdLifecycleReset() {
+	ahdLifecycle.Lock()
+	ahdLifecycle.onPause, ahdLifecycle.onResume = nil, nil
+	ahdLifecyclePaused.Store(false)
+	ahdLifecycle.Unlock()
+}
+
+// ahdLifecycleEvent applies a pause or resume event and returns the handler
+// to run for it, or nil when the state did not change or none is registered.
+func ahdLifecycleEvent(kind string) func() {
+	ahdLifecycle.Lock()
+	defer ahdLifecycle.Unlock()
+	paused := kind == "pause"
+	if ahdLifecyclePaused.Load() == paused {
+		return nil
+	}
+	ahdLifecyclePaused.Store(paused)
+	if paused {
+		return ahdLifecycle.onPause
+	}
+	return ahdLifecycle.onResume
 }
 
 // ahdGUIInProcess is the GUI helper's core when it is linked into this

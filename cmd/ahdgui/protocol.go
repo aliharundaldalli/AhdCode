@@ -268,6 +268,9 @@ func validateOpen(first request) error {
 				return errors.New("invalid scripted event")
 			}
 		case scripted.Event == "tick":
+		// pause and resume stand in for the platform's application
+		// lifecycle (a phone sends them; a desktop never does).
+		case scripted.Event == "pause" || scripted.Event == "resume":
 		case (scripted.Event == "move" || scripted.Event == "drag") && scripted.Widget > 0:
 		default:
 			return errors.New("invalid scripted event")

@@ -192,6 +192,9 @@ func validateOpen(value request) error {
 		switch {
 		case (scripted.Event == "click" || scripted.Event == "move" || scripted.Event == "drag") && finite(scripted.X, scripted.Y):
 		case scripted.Event == "tick":
+		// pause and resume stand in for the platform's application
+		// lifecycle (a phone sends them; a desktop never does).
+		case scripted.Event == "pause" || scripted.Event == "resume":
 		case scripted.Event == "key" && keyNameKnown(scripted.Key):
 		default:
 			return errors.New("invalid scripted event")

@@ -1114,6 +1114,50 @@ hiç adlandırmaz ve `container.canvas` değerini kullanır.
 arka plan toplamını ve hareket eden bir daireyi, Start, Stop ve Cancel ile
 tek bir Canvas üzerinde bir araya getirir.
 
+## Uygulamanın duraklatılması ve sürdürülmesi
+
+> v3.0 geliştirmesinde eklendi. Masaüstü bu işleyicileri hiçbir zaman çağırmaz.
+
+```text
+GUI.onPause(handler: () -> Nothing)  -> Nothing
+GUI.onResume(handler: () -> Nothing) -> Nothing
+```
+
+Telefonda başka bir uygulama öne geldiğinde ya da ekran kilitlendiğinde
+platform uygulamanın tamamını duraklatır, sonra sürdürür; belleğe ihtiyaç
+duyarsa duraklamış uygulamayı haber vermeden sonlandırabilir. `onPause`,
+programın kaybetmemesi gerekeni kaydettiği yerdir; örneğin SQLite'a
+işlemek. Her çağrı programın tek işleyicisini kaydeder ve öncekinin yerine
+geçer. macOS, Windows ve Linux'ta uygulama hiç duraklatılmaz; işleyiciler
+çalışmaz ve program onlar yokmuş gibi davranır.
+
+```ahd
+saveDraft: Function := () -> Nothing uses [@db, @note] {
+    db.execute("INSERT INTO drafts VALUES (?)", [SQLite.fromString(note.text())])
+}
+GUI.onPause(saveDraft)
+```
+
+Kurallar Window ve Canvas için aynıdır (Graphics bu tek uygulama yaşam
+döngüsünü paylaşır; yalnızca Canvas kullanan program kayıt için GUI'yi
+getirir):
+
+- Duraklatma ve sürdürme diğer geri çağırmalar gibi teslim edilir: birer
+  birer, sırayla, program `wait()` içindeyken. Duraklatmadan önce olan
+  olaylar `onPause`'dan önce çalışır.
+- Duraklamışken zamanlayıcı tıklamaz (kaçırılan tık sonradan oynatılmaz) ve
+  bekleyen Window ya da Canvas diğer olayları bekletir. Sürdürmeden sonra
+  önce `onResume`, ardından bekletilen olaylar sırayla çalışır.
+- Yalnızca durum değişikliği sayılır: duraklamışken ikinci duraklatma ya da
+  çalışırken sürdürme hiçbir şey çalıştırmaz. Uygulama istendiği kadar
+  duraklatılıp sürdürülebilir.
+- Duraklamışken kapanan Window `wait()`'ten döner; bekletilen olayları
+  atılır ve kapanış yüzünden hiçbir işleyici çalışmaz.
+- Platform duraklamış uygulamayı sonlandırırsa program bir dahaki açılışta
+  baştan başlar; `onResume` çağrılmaz. Açık bir `begin()` işlemi SQLite
+  tarafından geri alınır. Duraklatma işleyicisini kısa tutun: platform
+  yalnızca birkaç saniye tanır.
+
 ## Açık kalan sınırlar
 
 1. Bu GUI çalışması bir Wayland oturumunda çalıştırılmadı. macOS'ta otomatik

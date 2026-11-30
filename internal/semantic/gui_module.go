@@ -455,6 +455,12 @@ func guiModuleInterface() *ModuleInterface {
 	addStandardExport(module, standardFunction(guiModuleID, "setClipboard", types.Nothing,
 		types.Parameter{Name: "text", Type: types.String}))
 	addStandardExport(module, standardFunction(guiModuleID, "checkpoint", types.Bool))
+	// The application lifecycle: a phone pauses and resumes the whole
+	// program; a desktop never calls these handlers.
+	addStandardExport(module, standardFunction(guiModuleID, "onPause", types.Nothing,
+		types.Parameter{Name: "handler", Type: ClickCallbackType()}))
+	addStandardExport(module, standardFunction(guiModuleID, "onResume", types.Nothing,
+		types.Parameter{Name: "handler", Type: ClickCallbackType()}))
 	addStandardExport(module, standardFunction(guiModuleID, "resource", types.String,
 		types.Parameter{Name: "name", Type: types.String}))
 

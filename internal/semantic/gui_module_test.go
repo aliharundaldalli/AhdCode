@@ -22,7 +22,7 @@ func TestGUIModuleRegistered(t *testing.T) {
 	if module == nil || module.ModuleID != "builtin:GUI" {
 		t.Fatalf("GUI module = %#v", module)
 	}
-	want := "Button Canvas Checkbox Container DateField GUIError Image Label ListBox Menu MenuItem PasswordInput Progress RadioButton RadioGroup Select TableView Tabs Task TextArea TextInput Window checkpoint clipboard confirm message openFile openFiles resource saveFile selectFolder setClipboard window"
+	want := "Button Canvas Checkbox Container DateField GUIError Image Label ListBox Menu MenuItem PasswordInput Progress RadioButton RadioGroup Select TableView Tabs Task TextArea TextInput Window checkpoint clipboard confirm message onPause onResume openFile openFiles resource saveFile selectFolder setClipboard window"
 	got := ""
 	for index, name := range module.ExportNames {
 		if index > 0 {

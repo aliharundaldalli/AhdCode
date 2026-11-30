@@ -6,6 +6,8 @@ Fixed: `JSON.parse` and `JSON.read` rejected a valid escaped surrogate pair such
 
 Added (experimental): `ahdcode build --inprocess` and `ahdcode package --inprocess` link the SQLite engine into the program instead of starting the `ahdsqlite` helper; programs that still need another helper are rejected with `BCK008`, and a Go older than 1.26 is reported as `BCK006`. See [Packaging](docs/PACKAGING.md#experimental-in-process-runtime).
 
+Added: `GUI.onPause` and `GUI.onResume` register the application's pause and resume handlers, shared by Windows and Canvases. A desktop never pauses an application, so existing programs are unaffected; see [GUI](docs/GUI.md#application-pause-and-resume).
+
 Changed: the `ahdgui` helper is split into an engine-independent core and its Ebitengine window driver, and each Window now has its own font faces; helper behavior is unchanged. See the [v3.0 GUI engine decision](docs/plans/v3.0-gui-engine-decision.md).
 
 ## v2.12.0

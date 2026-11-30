@@ -230,6 +230,9 @@ func (s *session) advance() {
 		case "tick":
 			s.emit(event{Event: "tick", Timer: step.Timer})
 			return
+		case "pause", "resume":
+			s.emit(event{Event: step.Event})
+			return
 		case "move", "drag":
 			outside := step.Event == "drag"
 			gx, gy, ok := s.model.canvasCoords(step.Widget, int(step.X), int(step.Y), outside)

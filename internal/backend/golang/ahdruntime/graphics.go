@@ -678,6 +678,9 @@ func (c *ahdGraphicsCanvas) runTimer(id int64, timer *ahdGraphicsTimer, interval
 		case <-c.link.exited:
 			return
 		case <-ticker.C:
+			if ahdLifecyclePaused.Load() {
+				continue
+			}
 			c.mu.Lock()
 			queue := !timer.pending && c.alive
 			if queue {
@@ -812,8 +815,15 @@ func AhdGraphicsWait(handle int64) string {
 		}
 		return problem
 	}
+	var hold ahdLifecycleHold
 	for {
-		line, kind := canvas.link.events.next(canvas.link.exited)
+		// Events held while the application was paused come first, in order,
+		// once it runs again (see ahdLifecycle).
+		line, replayed := hold.release()
+		kind := ahdEventLine
+		if !replayed {
+			line, kind = canvas.link.events.next(canvas.link.exited)
+		}
 		canvas.mu.Lock()
 		alive, onClick, onKey, onMove, onDrag := canvas.alive, canvas.onClick, canvas.onKey, canvas.onMove, canvas.onDrag
 		stale := !canvas.headless && canvas.link.events.closedPending()
@@ -851,6 +861,9 @@ func AhdGraphicsWait(handle int64) string {
 			canvas.mu.Unlock()
 			return "the Graphics window helper sent an invalid event"
 		}
+		if event.Event != "pause" && event.Event != "resume" && !replayed && hold.keep(line) {
+			continue
+		}
 		switch {
 		case event.Event == "click" && onClick != nil:
 			ahdGraphicsDispatch(handle, func() { onClick(event.X, event.Y) })
@@ -864,6 +877,10 @@ func AhdGraphicsWait(handle int64) string {
 			for _, tick := range canvas.dueTimers(event.Timer) {
 				// Each tick is one frame: what it draws appears together.
 				ahdGraphicsDispatch(handle, func() { ahdGraphicsBatchRun(handle, tick) })
+			}
+		case event.Event == "pause" || event.Event == "resume":
+			if handler := ahdLifecycleEvent(event.Event); handler != nil {
+				ahdGraphicsDispatch(handle, handler)
 			}
 		}
 	}

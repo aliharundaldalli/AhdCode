@@ -103,6 +103,9 @@ func (w *ahdGUIWindow) runTimer(id int64, timer *ahdGUITimer, interval time.Dura
 		case <-w.link.exited:
 			return
 		case <-ticker.C:
+			if ahdLifecyclePaused.Load() {
+				continue
+			}
 			if w.queueTick(id) {
 				line := []byte(fmt.Sprintf(`{"event":"tick","timer":%d}`, id))
 				w.link.events.push(line, false)

@@ -1106,6 +1106,49 @@ and uses the value `container.canvas` returns.
 `examples/v2.9/interactive` puts a timer, a progress bar, a background sum,
 and a moving circle on one Canvas, with Start, Stop, and Cancel.
 
+## Application pause and resume
+
+> Added in v3.0 development. A desktop never calls these handlers.
+
+```text
+GUI.onPause(handler: () -> Nothing)  -> Nothing
+GUI.onResume(handler: () -> Nothing) -> Nothing
+```
+
+On a phone the platform pauses the whole application when another app comes
+to the front or the screen locks, and resumes it later; it may also end a
+paused application to reclaim memory, without further notice. `onPause` is
+where a program saves what it must not lose, for example by committing to
+SQLite. Each call registers the program's one handler and replaces an earlier
+one. On macOS, Windows and Linux an application is never paused, so the
+handlers never run and the program behaves exactly as without them.
+
+```ahd
+saveDraft: Function := () -> Nothing uses [@db, @note] {
+    db.execute("INSERT INTO drafts VALUES (?)", [SQLite.fromString(note.text())])
+}
+GUI.onPause(saveDraft)
+```
+
+The rules, the same for Windows and Canvases (Graphics shares this one
+application lifecycle; a Canvas-only program brings GUI to register):
+
+- Pause and resume are delivered like other callbacks: one at a time, in
+  order, while the program is in `wait()`. Events that happened before the
+  pause run before `onPause`.
+- While paused, no timer ticks (a missed tick is not replayed later) and the
+  waiting Window or Canvas holds every other event. After the resume,
+  `onResume` runs first and then the held events, in order.
+- Only a change counts: a second pause while paused, or a resume while
+  running, runs nothing. An application can be paused and resumed any number
+  of times.
+- A Window that closes while paused returns from `wait()`; the events it
+  held are dropped and no handler runs because of the close.
+- If the platform ends a paused application, the program starts again from
+  the beginning next time; `onResume` is not called. An open `begin()`
+  transaction is then rolled back by SQLite. Keep the pause handler short:
+  the platform allows only a few seconds.
+
 ## Known limits still open
 
 1. A Wayland session has not been run for this GUI work. macOS has the

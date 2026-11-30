@@ -70,6 +70,20 @@ func (session *Session) guiBuiltin(name string, arguments []any) any {
 		return Nothing
 	case "checkpoint":
 		return session.guiCheckpoint()
+	case "onPause", "onResume":
+		var handler *FunctionValue
+		if len(arguments) > 0 {
+			handler, _ = arguments[0].(*FunctionValue)
+		}
+		if handler == nil {
+			session.raise("NullError", "GUI."+name+" needs a Function")
+		}
+		register := ahdruntime.AhdGUIOnPause
+		if name == "onResume" {
+			register = ahdruntime.AhdGUIOnResume
+		}
+		session.guiCheck(register(func() { session.invokeHandler(handler) }))
+		return Nothing
 	case "resource":
 		path, problem := ahdruntime.AhdGUIResource(text(0, ""))
 		session.guiCheck(problem)

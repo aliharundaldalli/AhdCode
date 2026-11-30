@@ -73,6 +73,12 @@ func (generator *generator) guiCall(value *ir.CallExpr) string {
 		return "AhdGUISetClipboardChecked(" + arguments.text(0, `""`) + ")"
 	case "checkpoint":
 		return "AhdGUICheckpointChecked()"
+	case "onPause", "onResume":
+		if len(value.Arguments) != 1 || value.Arguments[0].Value == nil {
+			return generator.unsupported("GUI."+name+" with a malformed argument list", meta.Span)
+		}
+		function := map[string]string{"onPause": "AhdGUIOnPauseChecked", "onResume": "AhdGUIOnResumeChecked"}[name]
+		return function + "(" + generator.adaptHandler(value.Arguments[0].Value) + ")"
 	case "resource":
 		return "AhdGUIResourceChecked(" + arguments.text(0, `""`) + ")"
 	}

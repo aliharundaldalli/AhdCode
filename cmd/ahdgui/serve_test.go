@@ -71,3 +71,18 @@ func TestConcurrentWindowsRenderIndependently(t *testing.T) {
 	}
 	group.Wait()
 }
+
+// A headless script may stand in for the platform's pause and resume; the
+// session reports each as an event, in script order.
+func TestScriptedLifecycleEvents(t *testing.T) {
+	replies, events := run(t,
+		`{"op":"open","id":1,"version":3,"width":100,"height":80,"title":"t","headless":true,"script":[{"event":"pause"},{"event":"resume"},{"event":"pause"}]}`,
+		`{"op":"wait","id":2}`, `{"op":"next","id":3}`, `{"op":"next","id":4}`, `{"op":"close","id":5}`)
+	var names []string
+	for _, value := range events {
+		names = append(names, value.Event)
+	}
+	if strings.Join(names, " ") != "pause resume pause" || len(replies) != 5 {
+		t.Fatalf("events %v replies %+v", names, replies)
+	}
+}
