@@ -470,6 +470,17 @@ func requireDisplay(t *testing.T) {
 	}
 }
 
+// knownPlatformMessage is a message the operating system itself prints for
+// an Ebitengine window, in helper mode as much as in-process. On the hosted
+// macOS runners Core Animation logs failed Metal drawable allocations while a
+// window starts; CI run 46470318459 showed the GUI helper alone printing 45
+// such lines for one window (the runtime discards a helper's standard error,
+// so they were never seen). In-process they reach the program's standard
+// error, which is the one documented difference.
+func knownPlatformMessage(line string) bool {
+	return runtime.GOOS == "darwin" && strings.Contains(line, "[CAMetalLayer nextDrawable] returning nil because allocation failed")
+}
+
 // realSelfDrivenProgram opens real windows one after another and closes
 // each from its own timer: a GUI Window, then a Canvas, then a GUI Window
 // again. In-process this exercises the main-thread hand-over, the window
@@ -543,7 +554,7 @@ func TestRealWindowSelfDrivenModesAgree(t *testing.T) {
 			// a message the platform or a library printed: report it.
 			var unexpected []string
 			for _, line := range strings.Split(strings.TrimSpace(live.stderr.String()), "\n") {
-				if line != "" && !strings.HasPrefix(line, "host ") {
+				if line != "" && !strings.HasPrefix(line, "host ") && !knownPlatformMessage(line) {
 					unexpected = append(unexpected, line)
 				}
 			}

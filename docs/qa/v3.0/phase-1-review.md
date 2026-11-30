@@ -34,7 +34,8 @@ separates what Phase 1 introduced from what v2.12.0 already had.
 | --- | --- | --- | --- | --- | --- | --- |
 | R1 | Mobile | No mobile window driver (touch, on-screen keyboard, safe area, platform pause/resume source) | BLOCKER for Android/iOS | open | Phase 2 | — |
 | R2 | Mobile toolchain | Android SDK/NDK install needs acceptance of Google's SDK license; not done in this session | BLOCKER for Phase 2 here | environment | awaiting owner decision | §9 |
-| R3 | macOS / Windows | Real in-process windows not opened locally; CI job exploratory | MAJOR | open | CI §8 | `TestRealWindowSelfDrivenModesAgree` |
+| R3 | macOS / Windows | Real in-process windows verified in CI by a self-driven program (output identical to the helper on both); keyboard input and screenshot comparison there are not automated | MINOR | open | §8 | `TestRealWindowSelfDrivenModesAgree` |
+| R12 | macOS | In-process, the OS's own window messages (Core Animation's failed Metal drawable allocations on the hosted VM) reach the program's standard error; the helper prints the same but its standard error is discarded | MINOR | Phase 1 | documented | §8 |
 | R4 | Desktop contract | In-process shows several Windows as a stack in one OS window, unlike the helper's separate windows | MAJOR (decision) | Phase 1 by design | experimental, not on the CLI | `TestRealWindowSeveralWindows` |
 | R5 | Dialogs | In-process uses AhdCode's drawn dialog on macOS/Windows (system dialog in helper mode) | MINOR | Phase 1 by design | documented | `TestRealWindowDialogModesAgree` |
 | R6 | Lifecycle | The pause handler has no time limit yet (proposal rule 4) | MINOR | Phase 1 | open | proposal |
@@ -51,6 +52,7 @@ separates what Phase 1 introduced from what v2.12.0 already had.
 | F6 | Tests | Two test helpers leaked a 15 MB `ahdsqlite` build per run in the temp directory | was MINOR | v2.12.0 | fixed (this commit) | `TestMain` in ahdruntime and build |
 | F7 | Evaluator | Lifecycle state leaked between evaluator sessions in one process | was MINOR | Phase 1 | fixed `5c9ad79` | `TestLifecycleEvaluatorAndBothNativeModesAgree` |
 | F8 | JSON | Escaped surrogate pairs rejected/corrupted, both runtimes | was MAJOR | v2.12.0 | fixed `a54a4fb` | three surrogate tests |
+| F9 | Host | The host forced the window visible at start-up, overriding Ebitengine's own first appearance, and kept presenting frames with nothing drawn | was MINOR | Phase 1 | fixed `8b51571`, `69b4c81` | macOS trace in CI |
 
 ## 3. How to reproduce
 
@@ -180,7 +182,9 @@ names under known prefixes. Workspaces build with `-mod=vendor`,
 | 46364156219 | `b78070c` | success (headless GUI) |
 | 46434173022 | `23e1cd3` | success, 16 jobs incl. Real windows under Xvfb |
 | 46427088123, 46428357841 | `313477b`, `7c0c8ad` | failure; explained in phase-1-window |
-| pending | this pack's commit | recorded in the next update |
+| 46462856234 | `4706a26` | success overall; macOS exploratory job failed (stderr messages, §8) |
+| 46465948855 | `8b51571` | macOS ARM64 job cancelled by the runner after 15 min (no log); all others success |
+| 46468884214, 46470318459 | `69b4c81`, `11346b5` | all required jobs success; macOS exploratory job failed on stderr messages only (§8) |
 
 The Xvfb job uploads its screenshots as the `real-window-screenshots`
 artifact.
@@ -188,9 +192,26 @@ artifact.
 ## 8. macOS and Windows
 
 Natively in CI: the headless helper/in-process matrix, packaging and the
-Web suites. Real windows: `TestRealWindowSelfDrivenModesAgree` runs in the
-exploratory job "Real windows, self-driven" on `macos-15` and
-`windows-latest`; its result is recorded in the next update.
+Web suites. Real windows: `TestRealWindowSelfDrivenModesAgree` opens a GUI
+Window, a Canvas, and a GUI Window again, each closed by its timer, in both
+modes, in the non-blocking job "Real windows, self-driven".
+
+- **Windows (`windows-latest`)**: passes in both modes (runs 46462856234,
+  46468884214, 46470318459).
+- **macOS (`macos-15`)**: the in-process program's output is exactly the
+  helper's in every run, so the main-thread hand-over and the window loop
+  hiding and showing again work there. The job failed only because standard
+  error carried Core Animation messages, "[CAMetalLayer nextDrawable]
+  returning nil because allocation failed". A host trace
+  (`AHDCODE_HOST_TRACE=1`) placed them ~260 ms after the loop started, before
+  the host showed or hid anything; and run 46470318459 ran the GUI helper
+  alone for one window: it printed 45 of the same lines. They are the hosted
+  VM's, in both modes; helper mode hides them because the runtime discards a
+  helper's standard error. Two host changes made along the way are kept on
+  their own merits (`8b51571`: no full-screen clear when nothing is drawn;
+  `69b4c81`: the window's first appearance is left to Ebitengine). The test
+  now accepts exactly that message on macOS and fails on any other.
+- Keyboard input and screenshot comparison are automated on Linux only.
 
 ## 9. Phase 2 prerequisites found
 
@@ -200,6 +221,8 @@ exploratory job "Real windows, self-driven" on `macos-15` and
 - Installing the SDK components requires accepting Google's Android SDK
   License Agreement. That acceptance was not given on the owner's behalf; no
   Android component is installed and no Android artifact or test exists.
+- `ahdcode doctor mobile` (`ec51cc0`) reports this machine as: Go 1.26.4 ok,
+  JDK 21 ok, Android SDK missing, NDK missing (exit 1). It installs nothing.
 
 ## 10. Not verified
 
