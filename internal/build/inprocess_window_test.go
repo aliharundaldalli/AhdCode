@@ -379,12 +379,15 @@ func TestRealWindowCanvasModesAgree(t *testing.T) {
 	}
 }
 
-// realWindowRaceSource opens a Canvas with a timer, then a GUI Window whose
-// callback commits to in-process SQLite.
+// realWindowRaceSource drives itself, so the race detector sees every
+// concurrent path without depending on input timing: a Canvas draws on its
+// timer beneath a GUI Window whose timer commits SQLite transactions, while
+// a background task counts rows through checkpoints; after ten commits the
+// Window closes itself. (Real input is covered by the parity tests above.)
 const realWindowRaceSource = `bring GUI
 bring Graphics
 bring SQLite
-from GUI bring (Window, Container, TextInput, Button)
+from GUI bring (Window, Container, Label, Task)
 from Graphics bring Canvas
 from SQLite bring Database
 db: Database := SQLite.open("notes.db")
@@ -393,16 +396,20 @@ canvas: Canvas := Graphics.open(width: 120, height: 90, title: "RaceCanvas", bac
 canvas.every(10, lambda [@canvas] () -> canvas.circle(0, 0, 5))
 window: Window := GUI.window(title: "RaceNotes", width: 300, height: 140)
 form: Container := window.column()
-note: TextInput := form.textInput()
-save: Button := form.button("Save")
-saveNote: Function := () -> Nothing uses [@note, @db, @window] {
+status: Label := form.label("starting")
+commits: Int := 0
+commit: Function := () -> Nothing uses [@db, @commits, @status, @window] {
     db.begin()
-    db.execute("INSERT INTO notes VALUES (?)", [SQLite.fromString(note.text())])
+    db.execute("INSERT INTO notes VALUES (?)", [SQLite.fromString("note {commits}")])
     db.commit()
-    window.close()
+    commits = commits + 1
+    status.setText("commits {commits}")
+    if commits == 10 {
+        window.close()
+    }
 }
-save.onClick(saveNote)
-window.every(10, lambda () -> write(""))
+window.every(30, commit)
+counter: Task := window.task(lambda [@db] () -> db.query("SELECT COUNT(*) AS n FROM notes")[0]["n"].int())
 window.wait()
 canvas.close()
 write("saved {db.query("SELECT COUNT(*) AS n FROM notes")[0]["n"].int()}")
@@ -420,15 +427,8 @@ func TestRealWindowsUnderTheRaceDetector(t *testing.T) {
 	t.Setenv("AHDCODE_GRAPHICS_RUNTIME", filepath.Join(t.TempDir(), "no-such-ahdgraphics"))
 	live := startLive(t, executable)
 	live.window("RaceNotes")
-	live.keys("Tab")
-	live.typeText("yarış")
-	// The Canvas opened first, so in-process it waits beneath the Window
-	// (still drawing on its timer) and the program closes it once the Window
-	// is gone.
-	time.Sleep(time.Second)
-	live.keys("Tab", "space")
 	out := live.finish()
-	if strings.Contains(out, "DATA RACE") || !strings.HasSuffix(out, "saved 1\n") {
+	if strings.Contains(out, "DATA RACE") || !strings.HasSuffix(out, "saved 10\n") {
 		t.Fatalf("output:\n%s", out)
 	}
 }
