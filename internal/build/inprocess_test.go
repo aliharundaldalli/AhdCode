@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -106,6 +107,16 @@ attempt {
 copy.close()
 `
 
+const sqliteParityExpected = "-7 Çağrı ☕ 😀 2.5 Null -7\n" +
+	"2\n" +
+	"syntax: SQLiteError near \"SELEC\": syntax error\n" +
+	"unique: SQLiteError UNIQUE constraint failed: v.id\n" +
+	"missing: SQLiteError no such table: ghosts\n" +
+	"placeholders: SQLiteError the SQL statement has 1 parameter placeholder(s); received 0 value(s)\n" +
+	"closed: SQLiteError the Database is closed\n" +
+	"kept\n" +
+	"readonly: SQLiteError attempt to write a readonly database\n"
+
 func TestSQLiteHelperAndInProcessModesAgree(t *testing.T) {
 	outputs := map[string]string{}
 	for _, mode := range sqliteModes {
@@ -122,10 +133,11 @@ func TestSQLiteHelperAndInProcessModesAgree(t *testing.T) {
 	if outputs["helper"] == "" || outputs["helper"] != outputs["inprocess"] {
 		t.Fatalf("modes differ:\n helper    %q\n inprocess %q", outputs["helper"], outputs["inprocess"])
 	}
-	for _, want := range []string{"-7 Çağrı ☕ 😀 2.5 Null -7\n", "2\n", "syntax: SQLiteError", "closed: SQLiteError", "kept\n", "readonly: SQLiteError"} {
-		if !strings.Contains(outputs["helper"], want) {
-			t.Fatalf("output lacks %q:\n%s", want, outputs["helper"])
-		}
+	// Equal modes are not enough: both must also be right. Each line is the
+	// value SQLite itself defines (rowid -7, one rolled-back and one
+	// committed insert, SQLite's own error texts).
+	if outputs["helper"] != sqliteParityExpected {
+		t.Fatalf("output\n have %q\n want %q", outputs["helper"], sqliteParityExpected)
 	}
 }
 
@@ -289,5 +301,42 @@ func TestInProcessSQLiteWorkspaceCompilesForMobileTargets(t *testing.T) {
 	darwin := filepath.Join(t.TempDir(), "program-darwin-arm64")
 	if failures := workspace.buildFor(darwin, Target{OS: "darwin", Arch: "arm64"}, nil); len(failures) != 0 {
 		t.Fatalf("darwin/arm64 build failed:\n%s", diagnosticText(failures))
+	}
+}
+
+func TestGoMinorVersionParsing(t *testing.T) {
+	for text, want := range map[string]int{"go1.26.4": 26, "go1.25.5\n": 25, "go1.27rc1": 27, "go1.26": 26} {
+		if got, ok := goMinorVersion(text); !ok || got != want {
+			t.Fatalf("goMinorVersion(%q) = %d %v, want %d", text, got, ok, want)
+		}
+	}
+	for _, text := range []string{"devel go1.27-abc", "", "go2.0"} {
+		if _, ok := goMinorVersion(text); ok {
+			t.Fatalf("goMinorVersion(%q) should not parse", text)
+		}
+	}
+}
+
+// An older Go gets a toolchain diagnostic naming the requirement, not a go
+// build failure that calls itself a code-generation defect. The fake go
+// answers only `go env GOVERSION`.
+func TestInProcessExplainsAnOldGoToolchain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell-script stand-in for the go command")
+	}
+	fake := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho go1.25.5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failures := checkInProcessToolchain(fake)
+	if len(failures) != 1 || failures[0].Code != backend.CodeMissingToolchain || !strings.Contains(failures[0].Message, "Go 1.26 or later") || !strings.Contains(failures[0].Message, "go1.25.5") {
+		t.Fatalf("diagnostics %+v", failures)
+	}
+	current, err := FindGoToolchain()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if failures := checkInProcessToolchain(current); len(failures) != 0 {
+		t.Fatalf("the toolchain running these tests was rejected: %+v", failures)
 	}
 }

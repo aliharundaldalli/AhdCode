@@ -25,11 +25,14 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -77,7 +80,6 @@ const (
 // first SQLite.open and exits when this process closes its input.
 type ahdSQLiteHelper struct {
 	mutex   sync.Mutex
-	started bool
 	command *exec.Cmd
 	stdin   io.WriteCloser
 	encoder *json.Encoder
@@ -93,6 +95,12 @@ var ahdSQLiteSession ahdSQLiteHelper
 // ahdSQLiteInProcess is the SQLite engine's Serve function when the engine is
 // linked into this program (`ahdcode build --inprocess`), and nil otherwise.
 var ahdSQLiteInProcess func(input io.Reader, output io.Writer)
+
+// ahdSQLiteTerminating is set once a signal is ending the program. From then
+// on a SQLite call that finds the engine gone waits for the signal instead of
+// raising SQLiteError: the program is being terminated, not failing, and no
+// further program code should run against a half-closed engine.
+var ahdSQLiteTerminating atomic.Bool
 
 // ahdSQLiteEngineCloseWait bounds how long program exit waits for the
 // in-process engine to close its connections.
@@ -163,9 +171,9 @@ func (helper *ahdSQLiteHelper) startInProcess(serve func(io.Reader, io.Writer)) 
 		}()
 		serve(requestReader, responseWriter)
 	}()
-	helper.started = true
 	helper.engineDone = done
 	helper.stdin = requestWriter
+	ahdSQLiteWatchSignals(requestWriter, done)
 	helper.encoder = json.NewEncoder(requestWriter)
 	helper.encoder.SetEscapeHTML(false)
 	helper.decoder = json.NewDecoder(bufio.NewReader(responseReader))
@@ -196,6 +204,38 @@ func ahdSQLiteCloseInProcess() {
 	}
 }
 
+// ahdSQLiteWatchSignals closes the in-process engine when the program is
+// interrupted (Ctrl+C) or terminated (`ahdcode stop` sends SIGTERM), then
+// lets the same signal end the process exactly as it would have. In helper
+// mode the helper process does this on its own when its input closes; a
+// linked engine needs the program to do it. Only programs that opened a
+// Database install this, and only once.
+//
+// The handler never takes the session mutex: a statement waiting on a lock
+// may hold it for the whole busy timeout. Closing the request pipe is safe
+// from any goroutine; the engine closes every connection once it sees the
+// end of its input, and the wait is bounded.
+func ahdSQLiteWatchSignals(input *io.PipeWriter, done <-chan struct{}) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		received := <-signals
+		ahdSQLiteTerminating.Store(true)
+		_ = input.Close()
+		select {
+		case <-done:
+		case <-time.After(ahdSQLiteEngineCloseWait):
+		}
+		// Reset, not Stop: only Reset restores the signal's default action.
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		if self, err := os.FindProcess(os.Getpid()); err == nil && self.Signal(received) == nil {
+			// The default action of the re-sent signal ends the process.
+			time.Sleep(ahdSQLiteEngineCloseWait)
+		}
+		os.Exit(1)
+	}()
+}
+
 func (helper *ahdSQLiteHelper) start() error {
 	if ahdSQLiteInProcess != nil {
 		helper.startInProcess(ahdSQLiteInProcess)
@@ -218,7 +258,6 @@ func (helper *ahdSQLiteHelper) start() error {
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("could not start the SQLite helper: %v", err)
 	}
-	helper.started = true
 	helper.command = command
 	helper.stdin = stdin
 	helper.encoder = json.NewEncoder(stdin)
@@ -236,17 +275,21 @@ func (helper *ahdSQLiteHelper) call(request ahdSQLiteRequest) (ahdSQLiteResponse
 	if helper.failure != nil {
 		return ahdSQLiteResponse{}, helper.failure
 	}
-	if !helper.started {
+	// The session is connected exactly when it has an encoder: a helper
+	// process or the linked engine. Tests that release a helper clear it.
+	if helper.encoder == nil {
 		if err := helper.start(); err != nil {
 			return ahdSQLiteResponse{}, err
 		}
 	}
 	if err := helper.encoder.Encode(request); err != nil {
+		ahdSQLiteAwaitTermination()
 		helper.failure = errors.New(helper.name() + " stopped accepting requests: " + err.Error())
 		return ahdSQLiteResponse{}, helper.failure
 	}
 	var response ahdSQLiteResponse
 	if err := helper.decoder.Decode(&response); err != nil {
+		ahdSQLiteAwaitTermination()
 		helper.failure = errors.New(helper.name() + " exited unexpectedly; every Database it held is lost")
 		return ahdSQLiteResponse{}, helper.failure
 	}
@@ -254,6 +297,14 @@ func (helper *ahdSQLiteHelper) call(request ahdSQLiteRequest) (ahdSQLiteResponse
 		return ahdSQLiteResponse{}, errors.New(response.Error)
 	}
 	return response, nil
+}
+
+// ahdSQLiteAwaitTermination blocks the calling goroutine for good once a
+// signal is ending the program; otherwise it returns at once.
+func ahdSQLiteAwaitTermination() {
+	if ahdSQLiteTerminating.Load() {
+		select {}
+	}
 }
 
 // name is how failures refer to the engine.

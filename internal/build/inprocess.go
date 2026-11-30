@@ -2,7 +2,10 @@ package build
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"path"
+	"strconv"
 	"strings"
 
 	backend "ahdcode/internal/backend/golang"
@@ -77,4 +80,45 @@ func ConfigureInProcess(program *backend.GeneratedProgram) (*backend.GeneratedPr
 			"package main\n\nimport ahdsqliteengine %q\n\n// The SQLite engine is linked into this program; see ahdSQLiteInProcess.\nfunc init() { ahdSQLiteInProcess = ahdsqliteengine.Serve }\n", inProcessEnginePath)},
 	)
 	return &copyProgram, nil
+}
+
+// inProcessMinimumGoMinor is the oldest Go 1.x release that can build the
+// linked SQLite engine: github.com/ncruces/go-sqlite3 declares go 1.26.0.
+// Ordinary generated programs still need only Go 1.25.
+const inProcessMinimumGoMinor = 26
+
+// goMinorVersion parses `go env GOVERSION` output such as "go1.26.4" or
+// "go1.27rc1". It reports false for anything else (a development build),
+// which is then left to the go command itself.
+func goMinorVersion(version string) (int, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(version), "go1.")
+	if !ok {
+		return 0, false
+	}
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	minor, err := strconv.Atoi(rest[:end])
+	return minor, err == nil
+}
+
+// checkInProcessToolchain explains an old toolchain before the build fails
+// deep inside go build with a message that blames code generation.
+func checkInProcessToolchain(toolchain string) []diagnostics.Diagnostic {
+	command := exec.Command(toolchain, "env", "GOVERSION")
+	command.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	output, err := command.Output()
+	if err != nil {
+		return nil
+	}
+	version := strings.TrimSpace(string(output))
+	if minor, ok := goMinorVersion(version); ok && minor < inProcessMinimumGoMinor {
+		return []diagnostics.Diagnostic{{
+			Code: backend.CodeMissingToolchain, Severity: diagnostics.SeverityError,
+			Message: fmt.Sprintf("--inprocess needs Go 1.%d or later to link the SQLite engine; the Go toolchain at %s is %s", inProcessMinimumGoMinor, toolchain, version),
+			Hint:    "install a newer Go, or build without --inprocess (ordinary programs need Go 1.25 or later)",
+		}}
+	}
+	return nil
 }

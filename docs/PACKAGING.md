@@ -214,7 +214,10 @@ The SQLite engine that `ahdsqlite` runs is compiled into the program itself
 and reached through in-memory pipes with the same request protocol, so
 results, error messages and value kinds are identical. At program exit every
 open Database is closed and an unfinished transaction is rolled back, as the
-helper does when its program ends. The engine's pinned source is embedded in
+helper does when its program ends. The same happens when the program is
+interrupted (Ctrl+C) or stopped (`ahdcode stop` sends SIGTERM): the engine is
+closed first, then the program ends by that same signal, so its exit status
+does not change. The engine's pinned source is embedded in
 AhdCode and built with `-mod=vendor` and `GOPROXY=off`; nothing is
 downloaded.
 
@@ -222,7 +225,7 @@ downloaded.
 | --- | --- | --- |
 | Processes | program + `ahdsqlite` | program only |
 | Package contents | program and `ahdsqlite` | program |
-| Go toolchain | Go 1.25 or later | Go 1.26 or later (the engine requires it) |
+| Go toolchain | Go 1.25 or later | Go 1.26 or later (the engine requires it); an older Go is reported as `BCK006` before building |
 | First build | faster | slower: the SQLite engine is compiled into the program |
 
 A program that uses GUI, Graphics, Plot, Numeric, or Latex/PDF still needs

@@ -122,6 +122,11 @@ func NewWorkspace(program *backend.GeneratedProgram) (*Workspace, []diagnostics.
 	if err != nil {
 		return nil, []diagnostics.Diagnostic{missingToolchain(err)}
 	}
+	if program != nil && program.LinksSQLiteEngine {
+		if failures := checkInProcessToolchain(toolchain); len(failures) != 0 {
+			return nil, failures
+		}
+	}
 	directory, err := os.MkdirTemp("", "ahdcode-build-")
 	if err != nil {
 		return nil, []diagnostics.Diagnostic{workspaceFailure("could not create a temporary build workspace: " + err.Error())}

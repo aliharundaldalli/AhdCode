@@ -208,14 +208,16 @@ ahdcode package notes.ahd --name Notes --inprocess
 istek protokolüyle bellek içi borular üzerinden kullanılır; sonuçlar, hata
 iletileri ve değer türleri aynıdır. Program kapanırken açık her Database
 kapatılır ve bitmemiş işlem geri alınır; yardımcı da programı bittiğinde
-bunu yapar. Motorun sabitlenmiş kaynağı AhdCode'a gömülüdür ve `-mod=vendor`,
+bunu yapar. Program kesildiğinde (Ctrl+C) ya da durdurulduğunda (`ahdcode
+stop` SIGTERM gönderir) da aynısı olur: önce motor kapatılır, sonra program
+aynı sinyalle sonlanır; çıkış durumu değişmez. Motorun sabitlenmiş kaynağı AhdCode'a gömülüdür ve `-mod=vendor`,
 `GOPROXY=off` ile derlenir; hiçbir şey indirilmez.
 
 | | Yardımcı (varsayılan) | `--inprocess` |
 | --- | --- | --- |
 | Süreçler | program + `ahdsqlite` | yalnızca program |
 | Paket içeriği | program ve `ahdsqlite` | program |
-| Go araç zinciri | Go 1.25 veya üstü | Go 1.26 veya üstü (motor bunu gerektirir) |
+| Go araç zinciri | Go 1.25 veya üstü | Go 1.26 veya üstü (motor bunu gerektirir); daha eski Go derlemeden önce `BCK006` ile bildirilir |
 | İlk derleme | daha hızlı | daha yavaş: SQLite motoru programa derlenir |
 
 GUI, Graphics, Plot, Numeric ya da Latex/PDF kullanan bir program hâlâ bu
