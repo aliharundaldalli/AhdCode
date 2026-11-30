@@ -52,6 +52,14 @@ JSON kaçış dizileri (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, ve
 surrogate çiftleri dahil `\uXXXX`) desteklenir. `NaN` ve `Infinity` JSON
 literalleri değildir ve diğer bozuk girdiler gibi reddedilir.
 
+Yüksek surrogate (`D800`–`DBFF`) için bir `\u` kaçışının hemen ardından düşük
+surrogate (`DC00`–`DFFF`) için bir `\u` kaçışı geliyorsa ikisi tek bir ek düzlem
+karakteridir: `"\ud83d\ude00"`, `"😀"` olarak okunur. AhdCode String'leri her
+zaman geçerli Unicode olduğundan böyle bir çiftin parçası olmayan surrogate
+U+FFFD (`�`) olur ve ardından gelen kaçış kendi başına okunur. Bozuk bir kaçış
+(`\uZZZZ`, dörtten az onaltılık basamak) çiftin ikinci yarısında da `JSONError`
+fırlatır. Native çalışma zamanı ve evaluator bunları aynı biçimde çözer.
+
 Sayı literalleri tam olarak iki türde okunur:
 
 ```text

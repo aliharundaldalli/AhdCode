@@ -469,22 +469,26 @@ func (parser *jsonParser) parseString() string {
 	}
 }
 
+// parseUnicodeEscape decodes one \u escape; parser.pos is at its 'u'. A
+// high surrogate immediately followed by an escaped low surrogate is one
+// supplementary character. Any other surrogate is unpaired and becomes
+// U+FFFD, and an escape after it is left to be decoded on its own. A
+// malformed escape is a JSONError wherever it appears.
 func (parser *jsonParser) parseUnicodeEscape() rune {
-	high := parser.parseHex4()
-	if utf16.IsSurrogate(rune(high)) {
-		if strings.HasPrefix(parser.source[parser.pos:], `\u`) {
-			mark := parser.pos
-			parser.pos += 2
-			low := parser.parseHex4()
-			combined := utf16.DecodeRune(rune(high), rune(low))
-			if combined != utf8.RuneError {
-				return combined
-			}
-			parser.pos = mark
-		}
+	first := rune(parser.parseHex4())
+	if !utf16.IsSurrogate(first) {
+		return first
+	}
+	if first >= 0xDC00 || !strings.HasPrefix(parser.source[parser.pos:], `\u`) {
 		return utf8.RuneError
 	}
-	return rune(high)
+	mark := parser.pos
+	parser.pos++ // at the second escape's 'u', where parseHex4 starts
+	if combined := utf16.DecodeRune(first, rune(parser.parseHex4())); combined != utf8.RuneError {
+		return combined
+	}
+	parser.pos = mark
+	return utf8.RuneError
 }
 
 func (parser *jsonParser) parseHex4() uint16 {

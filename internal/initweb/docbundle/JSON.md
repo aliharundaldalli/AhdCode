@@ -52,6 +52,14 @@ JSON escape sequences (`\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, and
 `\uXXXX`, including surrogate pairs) are supported. `NaN` and `Infinity` are
 not JSON literals and are rejected like any other malformed input.
 
+A `\u` escape for a high surrogate (`D800`–`DBFF`) followed immediately by a
+`\u` escape for a low surrogate (`DC00`–`DFFF`) is one supplementary character:
+`"\ud83d\ude00"` reads as `"😀"`. AhdCode Strings are always valid Unicode, so a
+surrogate that is not part of such a pair becomes U+FFFD (`�`) and the escape
+after it is read on its own. A malformed escape (`\uZZZZ`, fewer than four hex
+digits) raises `JSONError`, including as the second half of a pair. The native
+runtime and the evaluator decode these identically.
+
 Number literals are read as exactly two kinds:
 
 ```text
