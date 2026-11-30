@@ -11,7 +11,7 @@ import (
 // not fill the temporary directory.
 func TestMain(m *testing.M) {
 	code := m.Run()
-	for _, file := range []string{guiHelperFile, graphicsHelperFile, plotRenderer, plotViewer} {
+	for _, file := range []string{guiHelperFile, graphicsHelperFile, plotRenderer, plotViewer, sqliteOptionsHelperPath} {
 		if file != "" {
 			_ = os.RemoveAll(filepath.Dir(file))
 		}
