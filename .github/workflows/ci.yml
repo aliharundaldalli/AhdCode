@@ -326,7 +326,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
-      ANDROID_HOME: ${{ github.workspace }}/../android-sdk
+      ANDROID_HOME: /home/runner/android-sdk
       ANDROID_SDK_ROOT: ""
       ANDROID_NDK_HOME: ""
       ANDROID_NDK_ROOT: ""

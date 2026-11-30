@@ -12,6 +12,9 @@
 set -euo pipefail
 
 SDK=${1:?usage: install_sdk.sh <sdk-folder> [--emulator]}
+# The Android CLI refuses to unpack into a path with ".." in it.
+mkdir -p "$SDK"
+SDK=$(cd "$SDK" && pwd -P)
 EMULATOR=${2:-}
 TOOLS_ZIP=commandlinetools-linux-16111833_latest.zip
 TOOLS_SHA1=e025545c62a8e64c7559119566a569fb1dec5f60
@@ -61,7 +64,9 @@ PY
 # Record the acceptance of android-sdk-license, by the hash sdkmanager uses.
 mkdir -p "$SDK/licenses"
 printf '\n%s' "$LICENSE_HASH" > "$SDK/licenses/android-sdk-license"
-"$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "${PACKAGES[@]}" < /dev/null
+# sdkmanager in these command-line tools is a wrapper of the Android CLI,
+# which collects usage metrics unless told not to.
+"$SDK/cmdline-tools/latest/bin/android" --no-metrics --sdk="$SDK" sdk install "${PACKAGES[@]}" < /dev/null
 
 accepted=$(ls "$SDK/licenses")
 if [ "$accepted" != "android-sdk-license" ]; then
