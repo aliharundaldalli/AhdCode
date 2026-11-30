@@ -185,6 +185,7 @@ names under known prefixes. Workspaces build with `-mod=vendor`,
 | 46462856234 | `4706a26` | success overall; macOS exploratory job failed (stderr messages, §8) |
 | 46465948855 | `8b51571` | macOS ARM64 job cancelled by the runner after 15 min (no log); all others success |
 | 46468884214, 46470318459 | `69b4c81`, `11346b5` | all required jobs success; macOS exploratory job failed on stderr messages only (§8) |
+| 46471734155 | `f6ce7aa` | 17 of 18 jobs success, **including both exploratory real-window jobs (macOS and Windows)**; macOS ARM64 packaging was never started: GitHub reported "The job was not acquired by Runner of type hosted" (macOS arm64 capacity), twice. `f6ce7aa` differs from `11346b5` (that job green) only in one test file and this report. Re-run of that job: pending at the time of writing |
 
 The Xvfb job uploads its screenshots as the `real-window-screenshots`
 artifact.
@@ -197,7 +198,7 @@ Window, a Canvas, and a GUI Window again, each closed by its timer, in both
 modes, in the non-blocking job "Real windows, self-driven".
 
 - **Windows (`windows-latest`)**: passes in both modes (runs 46462856234,
-  46468884214, 46470318459).
+  46468884214, 46470318459, 46471734155).
 - **macOS (`macos-15`)**: the in-process program's output is exactly the
   helper's in every run, so the main-thread hand-over and the window loop
   hiding and showing again work there. The job failed only because standard
@@ -210,7 +211,8 @@ modes, in the non-blocking job "Real windows, self-driven".
   helper's standard error. Two host changes made along the way are kept on
   their own merits (`8b51571`: no full-screen clear when nothing is drawn;
   `69b4c81`: the window's first appearance is left to Ebitengine). The test
-  now accepts exactly that message on macOS and fails on any other.
+  now accepts exactly that message on macOS and fails on any other; with
+  it the macOS job passed (run 46471734155).
 - Keyboard input and screenshot comparison are automated on Linux only.
 
 ## 9. Phase 2 prerequisites found
