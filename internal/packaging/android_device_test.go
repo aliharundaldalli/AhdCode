@@ -106,8 +106,50 @@ func (d *device) expect(want string) {
 			}
 		}
 		if time.Now().After(deadline) {
-			d.screenshot("missing-" + strings.ReplaceAll(want, " ", "_"))
-			d.t.Fatalf("the program did not write %q; it wrote:\n%s\nlog:\n%s", want, strings.Join(lines, "\n"), d.run("logcat", "-d", "-t", "200"))
+			d.fail("the program did not write %q; it wrote:\n%s", want, strings.Join(lines, "\n"))
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// fail reports what the device shows about the application, then fails.
+func (d *device) fail(format string, arguments ...any) {
+	d.t.Helper()
+	d.screenshot("failure")
+	log, _ := exec.Command(d.adb, "logcat", "-d", "-v", "time", "-s", "GoLog:*", "AndroidRuntime:*", "ActivityManager:*",
+		"ActivityTaskManager:*", "DEBUG:*", "libc:*", "Go:*").CombinedOutput()
+	lines := strings.Split(string(log), "\n")
+	if len(lines) > 150 {
+		lines = lines[len(lines)-150:]
+	}
+	running := "not running"
+	if d.running() {
+		running = "running"
+	}
+	focus, _ := exec.Command(d.adb, "shell", "dumpsys", "window", "displays").CombinedOutput()
+	var focused []string
+	for _, line := range strings.Split(string(focus), "\n") {
+		if strings.Contains(line, "mCurrentFocus") || strings.Contains(line, "mFocusedApp") {
+			focused = append(focused, strings.TrimSpace(line))
+		}
+	}
+	d.t.Fatalf(format+"\napplication %s; %s\ndevice log:\n%s", append(arguments, running, strings.Join(focused, "; "), strings.Join(lines, "\n"))...)
+}
+
+// expectMatch waits for a line matching pattern and returns its submatches.
+func (d *device) expectMatch(pattern string) []string {
+	d.t.Helper()
+	compiled := regexp.MustCompile("^" + pattern + "$")
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		lines := d.logged()
+		for _, line := range lines {
+			if match := compiled.FindStringSubmatch(line); match != nil {
+				return match
+			}
+		}
+		if time.Now().After(deadline) {
+			d.fail("the program wrote no line matching %q; it wrote:\n%s", pattern, strings.Join(lines, "\n"))
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -267,8 +309,8 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.expectExit()
 }
 
-// A Graphics Canvas fills the screen keeping its proportions; a tap reports
-// Canvas coordinates (origin in the middle, y up).
+// A Graphics Canvas is scaled to the screen keeping its proportions; a tap
+// reports Canvas coordinates (origin in the middle, y up).
 func TestAndroidDeviceCanvas(t *testing.T) {
 	apk := buildTestAPK(t, "canvas_app.ahd", "Canvas Test", "dev.ahdcode.test.canvas", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.canvas")
@@ -279,18 +321,31 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	var area image.Rectangle
 	var ok bool
 	for attempt := 0; attempt < 20 && !ok; attempt++ {
-		area, ok = find(d.screenshot("canvas"), 0xFF, 0xFF, 0xFF)
+		area, ok = find(d.screenshot("canvas"), cyan[0], cyan[1], cyan[2])
 		time.Sleep(500 * time.Millisecond)
 	}
 	if !ok || area.Dx() < 100 {
-		t.Fatalf("no white Canvas on the screen: %v", area)
+		t.Fatalf("no Canvas on the screen: %v", area)
+	}
+	t.Logf("the Canvas is drawn at %v", area)
+	// The Canvas keeps its proportions.
+	if ratio := float64(area.Dx()) / float64(area.Dy()); ratio < 0.97 || ratio > 1.03 {
+		t.Fatalf("the 200×200 Canvas is drawn %d×%d", area.Dx(), area.Dy())
+	}
+	near := func(text string, want int) bool {
+		value, err := strconv.Atoi(text)
+		return err == nil && value >= want-3 && value <= want+3
 	}
 	center := image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
 	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
-	d.expect("click 1 x=0 y=0")
-	// A quarter of the Canvas to the right is x = 50 of 200.
-	d.shell("input", "tap", strconv.Itoa(center.X+area.Dx()/4), strconv.Itoa(center.Y))
-	d.expect("click 2 x=50 y=0")
+	if match := d.expectMatch(`click 1 x=(-?\d+) y=(-?\d+)`); !near(match[1], 0) || !near(match[2], 0) {
+		t.Fatalf("a tap in the middle reported %s", match[0])
+	}
+	// A quarter of the Canvas to the right and up is (50, 50) of 200.
+	d.shell("input", "tap", strconv.Itoa(center.X+area.Dx()/4), strconv.Itoa(center.Y-area.Dy()/4))
+	if match := d.expectMatch(`click 2 x=(-?\d+) y=(-?\d+)`); !near(match[1], 50) || !near(match[2], 50) {
+		t.Fatalf("a tap up and to the right reported %s", match[0])
+	}
 	d.expect("canvas closed")
 	d.expectExit()
 }

@@ -561,6 +561,24 @@ public class MainActivity extends Activity {
             return super.onTouchEvent(event);
         }
 
+        // The Back key belongs to the activity, which reports it to the
+        // program as the back gesture; the view must not consume it.
+        @Override
+        public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                return false;
+            }
+            return super.onKeyDown(keyCode, event);
+        }
+
+        @Override
+        public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                return false;
+            }
+            return super.onKeyUp(keyCode, event);
+        }
+
         private boolean seen() {
             return Ahdmobile.updates() - downAt >= 2;
         }

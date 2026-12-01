@@ -4,8 +4,7 @@ from Graphics bring Canvas
 
 // A full-screen test target: the device test taps the middle of the screen,
 // which is the Canvas's origin.
-canvas: Canvas := Graphics.open(width: 200, height: 200, title: "Canvas test", background: "white")
-canvas.circle(0, 0, 40)
+canvas: Canvas := Graphics.open(width: 200, height: 200, title: "Canvas test", background: "#00FFFF")
 clicks: Int := 0
 clicked: Function := (x: Real, y: Real) -> Nothing uses [@clicks, @canvas] {
     clicks = clicks + 1
