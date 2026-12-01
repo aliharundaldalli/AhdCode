@@ -464,7 +464,9 @@ uyuşmazlık çalışma zamanı hatası değil derleme hatasıdır.
   çalışmaz; pencerenin olayları işlemesine izin verdiği tek yer
   `GUI.checkpoint` çağrısıdır.
 - Bir callback herhangi bir bileşeni okuyup değiştirebilir, başka bir Window
-  açabilir veya herhangi bir modülü çağırabilir.
+  açabilir veya herhangi bir modülü çağırabilir. Açtığı Window için `wait()`
+  de çağırabilir (bir ayrıntı formu): o Window'un callback'leri, ilk callback
+  `wait()` içinde beklerken çalışır; Window kapanınca ilk callback devam eder.
 - **Uzun bir callback pencereyi bekletir.** Bir callback çalışırken pencere
   tepki vermez; bu arada gerçekleşen olaylar sonra, sırayla işlenir. HTTP
   yanıtı veya büyük bir sorgu bekleyen bir callback, dönene kadar pencereyi

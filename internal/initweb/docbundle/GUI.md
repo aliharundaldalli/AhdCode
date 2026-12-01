@@ -465,7 +465,9 @@ empty; a mismatch is a compile error, not a runtime failure.
   callback either; `GUI.checkpoint` is the only place it lets the window
   handle events.
 - A callback may read and change any widget, open another Window, or call any
-  module.
+  module. It may also `wait()` for the Window it opened (a detail form): that
+  Window's callbacks run while the first callback is suspended in `wait()`,
+  and the first callback continues when the Window closes.
 - **A long callback blocks the window.** While a callback runs, the window
   does not react; events that happen meanwhile are handled afterwards, in
   order. A callback that waits for an HTTP response or a large query freezes

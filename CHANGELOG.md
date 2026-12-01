@@ -4,6 +4,8 @@
 
 Fixed: `JSON.parse` and `JSON.read` rejected a valid escaped surrogate pair such as `"\ud83d\ude00"` and could corrupt the text after one; the native runtime and the evaluator now decode pairs to one character and unpaired surrogates to U+FFFD. See [JSON](docs/JSON.md#parsing-and-reading).
 
+Fixed: a Window opened and waited for inside another Window's callback never ran its own callbacks: they waited for the GUI turn that the outer callback held (present in v2.12.0, in every mode). The inner Window's callbacks now run while the outer callback is suspended in `wait()`, which also gives background tasks their turn meanwhile. See [GUI](docs/GUI.md).
+
 Added (experimental): `ahdcode build --inprocess` and `ahdcode package --inprocess` link the SQLite engine into the program instead of starting the `ahdsqlite` helper; programs that still need another helper are rejected with `BCK008`, and a Go older than 1.26 is reported as `BCK006`. See [Packaging](docs/PACKAGING.md#experimental-in-process-runtime).
 
 Added: `GUI.onPause` and `GUI.onResume` register the application's pause and resume handlers, shared by Windows and Canvases. A desktop never pauses an application, so existing programs are unaffected; see [GUI](docs/GUI.md#application-pause-and-resume).

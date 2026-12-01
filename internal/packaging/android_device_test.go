@@ -165,6 +165,29 @@ func (d *device) expect(want string) {
 	}
 }
 
+// expectCount waits until the program has written want count times.
+func (d *device) expectCount(want string, count int) {
+	d.t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		lines := d.logged()
+		seen := 0
+		for _, line := range lines {
+			if line == want {
+				seen++
+			}
+		}
+		if seen >= count {
+			d.t.Logf("program wrote %q %d times", want, seen)
+			return
+		}
+		if time.Now().After(deadline) {
+			d.fail("the program wrote %q %d times, not %d; it wrote:\n%s", want, seen, count, strings.Join(lines, "\n"))
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
 // fail reports what the device shows about the application, then fails.
 func (d *device) fail(format string, arguments ...any) {
 	d.t.Helper()
@@ -353,10 +376,8 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.expect("details closed")
 	d.tap("details", yellow)
 	d.tap("done", green)
+	d.expectCount("details closed", 2)
 	d.screenshot("after-done")
-	if lines := d.logged(); strings.Count(strings.Join(lines, "\n"), "details closed") != 2 {
-		d.expect("details closed") // waits; fails with the log if it never comes
-	}
 
 	d.key("KEYCODE_BACK")
 	d.expect("closed saves=2 pauses=2 resumes=2")
@@ -386,18 +407,19 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	if ratio := float64(area.Dx()) / float64(area.Dy()); ratio < 0.97 || ratio > 1.03 {
 		t.Fatalf("the 200×200 Canvas is drawn %d×%d", area.Dx(), area.Dy())
 	}
-	near := func(text string, want int) bool {
-		value, err := strconv.Atoi(text)
+	// The program writes Math.round(x, 0), a Real such as "-0.0" or "50.0".
+	near := func(text string, want float64) bool {
+		value, err := strconv.ParseFloat(text, 64)
 		return err == nil && value >= want-3 && value <= want+3
 	}
 	center := image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
 	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
-	if match := d.expectMatch(`click 1 x=(-?\d+) y=(-?\d+)`); !near(match[1], 0) || !near(match[2], 0) {
+	if match := d.expectMatch(`click 1 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 0) || !near(match[2], 0) {
 		t.Fatalf("a tap in the middle reported %s", match[0])
 	}
 	// A quarter of the Canvas to the right and up is (50, 50) of 200.
 	d.shell("input", "tap", strconv.Itoa(center.X+area.Dx()/4), strconv.Itoa(center.Y-area.Dy()/4))
-	if match := d.expectMatch(`click 2 x=(-?\d+) y=(-?\d+)`); !near(match[1], 50) || !near(match[2], 50) {
+	if match := d.expectMatch(`click 2 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 50) || !near(match[2], 50) {
 		t.Fatalf("a tap up and to the right reported %s", match[0])
 	}
 	d.expect("canvas closed")

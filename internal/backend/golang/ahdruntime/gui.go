@@ -1211,7 +1211,16 @@ func AhdGUIWait(handle int64) string {
 		line, replayed := hold.release()
 		kind := ahdEventLine
 		if !replayed {
+			// Waiting inside a callback: give the turn back while there is
+			// nothing to handle, as GUI.checkpoint does.
+			nested := ahdGUITurnMine()
+			if nested {
+				ahdGUITurnGive()
+			}
 			line, kind = window.link.events.next(window.link.exited)
+			if nested {
+				ahdGUITurnTake()
+			}
 		}
 		window.mu.Lock()
 		alive := window.alive
@@ -1375,9 +1384,12 @@ func AhdGUIWait(handle int64) string {
 func ahdGUIDispatch(handle int64, callback func()) {
 	// The callback lock is the GUI turn. A background task holds it while
 	// its function runs and lets it go at GUI.checkpoint, so callbacks and
-	// the task never touch AhdCode values at the same time.
-	ahdGUICallbackLock.Lock()
-	defer ahdGUICallbackLock.Unlock()
+	// the task never touch AhdCode values at the same time. A callback of a
+	// Window waited for inside another callback already has the turn.
+	if !ahdGUITurnMine() {
+		ahdGUITurnTake()
+		defer ahdGUITurnGive()
+	}
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			AhdGUIClose(handle)

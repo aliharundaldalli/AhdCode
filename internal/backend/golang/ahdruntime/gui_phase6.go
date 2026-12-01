@@ -29,6 +29,33 @@ const (
 // background task takes it for the whole function except at GUI.checkpoint.
 var ahdGUICallbackLock sync.Mutex
 
+// ahdGUITurnOwner is the goroutine running a callback with the turn, or 0.
+// A callback may open another Window and wait() for it; that wait runs on
+// the same goroutine, still inside the first callback. Its callbacks then
+// run without taking the turn again (they cannot run at the same time as the
+// first callback, which is suspended in wait), and while that wait has
+// nothing to handle it gives the turn back, so a background task can go on,
+// exactly as at GUI.checkpoint. Without this the inner Window's first
+// callback waited forever for the turn its own caller held.
+var ahdGUITurnOwner atomic.Int64
+
+func ahdGUITurnTake() {
+	ahdGUICallbackLock.Lock()
+	ahdGUITurnOwner.Store(ahdGoroutineID())
+}
+
+func ahdGUITurnGive() {
+	ahdGUITurnOwner.Store(0)
+	ahdGUICallbackLock.Unlock()
+}
+
+// ahdGUITurnMine reports whether this goroutine holds the turn for a
+// callback: it is waiting on a Window from inside a callback.
+func ahdGUITurnMine() bool {
+	owner := ahdGUITurnOwner.Load()
+	return owner != 0 && owner == ahdGoroutineID()
+}
+
 // ahdGUITaskLock lets one task run at a time even while it is yielding.
 var ahdGUITaskLock sync.Mutex
 
