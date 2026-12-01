@@ -98,13 +98,14 @@ func packageAndroid(options Options, result Result) Result {
 	defer os.RemoveAll(work)
 
 	bind := func(goTargets []string, minSDK int, javaPackage, aar string, env []string) (string, error) {
+		// The binding tool runs from AhdCode's copy (internal/mobile/ebitenmobile).
+		if err := mobile.WriteEbitenmobile(filepath.Join(workspace.Directory, "ahdtools", "ebitenmobile")); err != nil {
+			return err.Error(), err
+		}
 		if output, err := workspace.GoCommand(nil, "mod", "tidy"); err != nil {
 			return output, err
 		}
-		if output, err := workspace.GoCommand(nil, "get", build.EbitenmobileModule); err != nil {
-			return output, err
-		}
-		return workspace.GoCommand(env, "run", strings.Split(build.EbitenmobileModule, "@")[0], "bind",
+		return workspace.GoCommand(env, "run", "./ahdtools/ebitenmobile", "bind",
 			"-target", strings.Join(goTargets, ","), "-androidapi", strconv.Itoa(minSDK),
 			"-javapkg", javaPackage, "-o", aar, "./"+build.MobileEntryPackage)
 	}

@@ -26,9 +26,6 @@ import (
 const (
 	MobileAppPackage   = "ahdapp"
 	MobileEntryPackage = "ahdmobile"
-	// EbitenmobileModule is the binding tool AhdCode uses, at the Ebitengine
-	// version the in-process GUI is vendored at.
-	EbitenmobileModule = "github.com/hajimehoshi/ebiten/v2/cmd/ebitenmobile@v2.10.2"
 )
 
 const mobileStartSource = `package ahdapp
