@@ -261,7 +261,16 @@ Local (Linux x86-64, Go 1.26.4):
 | Nested helper modules, `-race -shuffle=on` | ok |
 | `internal/build` GUI, task, lifecycle, nested wait (`dc83dd8`), dialogs, in-process matrix, real windows under Xvfb | ok (338 s, 371 s) |
 
-CI on `6f9d47c`: run 46704420562 (result recorded in the next commit).
+CI on `6f9d47c`, run 46704420562: 19 of 20 jobs succeed, including core
+and static checks (with the shuffled runtime step), the native build suite,
+macOS ARM64/x64, Windows x64 and Linux ARM64 verification and packaging,
+real windows under Xvfb and on macOS and Windows, the nested helper modules
+under `-race`, targeted race coverage, MySQL 8.4 and PostgreSQL 17/18. The
+Android job fails on D7 only: GUI 3/3, Canvas 3/3, SQLite 3/3, APK contents
+pass; the keyboard test fails 3/3, twice at the 26-letter check ('m' moved
+to the end; 'd' lost) and once when a commit and a deletion sent a few
+milliseconds apart through the input connection were followed by a stale
+state that re-added the deleted skin tone. All three are D7.
 
 ### 9.7 Readiness for Phase 3
 
