@@ -69,8 +69,10 @@ func newMobileIME(w *window) platformIME {
 	i.composer.OnCommit = func(c *textinput.Commit) {
 		before, after := c.IsSurroundingTextReplaced()
 		prefix, suffix := c.SurroundingText()
-		traceIME("commit %d bytes, replaced %v", len(c.Text()), before || after)
 		m.imeCommit(i.session, c.Text(), before || after, prefix, suffix)
+		traceIME("commit %d bytes, replaced before %v after %v, kept %d+%d bytes of %d+%d; field now %d runes",
+			len(c.Text()), before, after, len(prefix), len(suffix), len(i.session.before), len(i.session.after),
+			m.fieldLength(i.session.id))
 	}
 	i.composer.OnEndByUser = func() {
 		traceIME("keyboard closed by the user")

@@ -165,3 +165,13 @@ func (m *model) focusedEditable() int64 {
 	}
 	return 0
 }
+
+// fieldLength is the length of a field's value in runes, for the trace.
+func (m *model) fieldLength(id int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if target := m.widgets[id]; target != nil {
+		return len(target.text)
+	}
+	return -1
+}

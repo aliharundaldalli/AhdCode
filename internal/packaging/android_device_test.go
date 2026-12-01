@@ -358,7 +358,8 @@ func (d *device) tapQuickly(points ...image.Point) {
 	d.shell(strings.Join(commands, "; "))
 }
 
-// traced waits for a window loop trace line containing want and returns it.
+// traced waits for a log line from the application (the window loop's
+// trace, tag GoLog, or the activity's, tag AhdCode) containing want.
 func (d *device) traced(want string) string {
 	d.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -367,7 +368,7 @@ func (d *device) traced(want string) string {
 		lines := append([]string(nil), d.all...)
 		d.mu.Unlock()
 		for _, line := range lines {
-			if strings.Contains(line, "GoLog") && strings.Contains(line, want) {
+			if (strings.Contains(line, "GoLog") || strings.Contains(line, "AhdCode")) && strings.Contains(line, want) {
 				return line
 			}
 		}
@@ -619,7 +620,13 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	// Unicode and composition through the input method connection.
 	d.tapEnd("input", cyan)
 	d.waitKeyboard(true)
+	// The system keyboard marks the word at the caret as composing (to offer
+	// suggestions), and a commit replaces composing text, as choosing a
+	// suggestion does. A keyboard finishes the word before typing on, and so
+	// does the test.
+	d.imeTest("finish", "")
 	d.imeTest("commit", "şe Çığ ğüİı")
+	d.imeTest("finish", "")
 	d.imeTest("compose", "xy")
 	d.imeTest("commit", " 😀👍🏽") // replaces the composing "xy"
 	d.imeTest("delete", "2")    // the input method deletes the last two UTF-16 units: the skin tone
@@ -629,6 +636,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	// Composing text in progress is kept when the focus moves.
 	d.tapEnd("input", cyan)
 	d.waitKeyboard(true)
+	d.imeTest("finish", "")
 	d.imeTest("compose", "ö")
 	d.tap("save", magenta)
 	d.expect("save 3 name=Ayşe Çığ ğüİı 😀👍ö")
