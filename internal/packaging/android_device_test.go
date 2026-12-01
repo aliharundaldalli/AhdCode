@@ -1,6 +1,7 @@
 package packaging
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"image"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,7 +22,9 @@ import (
 // connected). They drive the application only from outside, as a person
 // would: taps where the controls are drawn (found by their colors in a
 // screenshot), key events, the Home and Back keys, and killing the process.
-// What the program writes reaches the device log under the tag GoLog.
+// What the program writes reaches the device log under the tag GoLog; the
+// test reads the log as a stream from the moment it starts the application,
+// so nothing depends on how long the device keeps its log.
 
 type device struct {
 	t     *testing.T
@@ -28,6 +32,11 @@ type device struct {
 	app   string
 	shots string
 	shot  int
+
+	mu      sync.Mutex
+	stream  *exec.Cmd
+	program []string // what the program wrote (GoLog), in order
+	all     []string // every line read, for a failure report
 }
 
 func newDevice(t *testing.T, app string) *device {
@@ -40,9 +49,55 @@ func newDevice(t *testing.T, app string) *device {
 	if state := strings.TrimSpace(d.run("get-state")); state != "device" {
 		t.Fatalf("adb get-state: %q", state)
 	}
-	// A large log buffer keeps the program's lines for the whole test.
-	d.run("logcat", "-G", "16M")
+	t.Cleanup(d.stopLog)
 	return d
+}
+
+// startLog clears the device log and reads it from now on: the program's
+// lines (GoLog), crashes, and the activity manager's view of the application.
+func (d *device) startLog() {
+	d.t.Helper()
+	d.stopLog()
+	d.run("logcat", "-c")
+	command := exec.Command(d.adb, "logcat", "-v", "brief", "GoLog:I", "AndroidRuntime:E", "DEBUG:*",
+		"ActivityManager:I", "ActivityTaskManager:I", "*:S")
+	output, err := command.StdoutPipe()
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		d.t.Fatalf("adb logcat: %v", err)
+	}
+	d.mu.Lock()
+	d.stream, d.program, d.all = command, nil, nil
+	d.mu.Unlock()
+	go func() {
+		scanner := bufio.NewScanner(output)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			line := strings.TrimRight(scanner.Text(), "\r")
+			d.mu.Lock()
+			d.all = append(d.all, line)
+			// Brief format: "I/GoLog   ( 1234): text".
+			if strings.HasPrefix(line, "I/GoLog") {
+				if index := strings.Index(line, "): "); index >= 0 {
+					d.program = append(d.program, strings.TrimSpace(line[index+3:]))
+				}
+			}
+			d.mu.Unlock()
+		}
+	}()
+}
+
+func (d *device) stopLog() {
+	d.mu.Lock()
+	stream := d.stream
+	d.stream = nil
+	d.mu.Unlock()
+	if stream != nil {
+		stream.Process.Kill()
+		stream.Wait()
+	}
 }
 
 func (d *device) run(args ...string) string {
@@ -80,20 +135,15 @@ func (d *device) install(apk string) {
 
 func (d *device) launch() {
 	d.t.Helper()
-	d.shell("am", "start", "-W", "-n", d.app+"/.MainActivity")
+	// ahdcode_trace makes the window loop log its transitions too.
+	d.shell("am", "start", "-W", "-n", d.app+"/.MainActivity", "--ez", "ahdcode_trace", "true")
 }
 
-// logged returns what the program has written since the log was cleared.
+// logged returns what the program has written since startLog.
 func (d *device) logged() []string {
-	d.t.Helper()
-	var lines []string
-	for _, line := range strings.Split(d.run("logcat", "-d", "-v", "raw", "-s", "GoLog:I"), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "---------") {
-			lines = append(lines, line)
-		}
-	}
-	return lines
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.program...)
 }
 
 // expect waits until the program has written want (one whole line).
@@ -119,11 +169,11 @@ func (d *device) expect(want string) {
 func (d *device) fail(format string, arguments ...any) {
 	d.t.Helper()
 	d.screenshot("failure")
-	log, _ := exec.Command(d.adb, "logcat", "-d", "-v", "time", "-s", "GoLog:*", "AndroidRuntime:*", "ActivityManager:*",
-		"ActivityTaskManager:*", "DEBUG:*", "libc:*", "Go:*").CombinedOutput()
-	lines := strings.Split(string(log), "\n")
-	if len(lines) > 150 {
-		lines = lines[len(lines)-150:]
+	d.mu.Lock()
+	lines := append([]string(nil), d.all...)
+	d.mu.Unlock()
+	if len(lines) > 200 {
+		lines = lines[len(lines)-200:]
 	}
 	running := "not running"
 	if d.running() {
@@ -272,7 +322,7 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	apk := buildTestAPK(t, "gui_app.ahd", "GUI Test", "dev.ahdcode.test.gui", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.gui")
 	d.install(apk)
-	d.run("logcat", "-c")
+	d.startLog()
 	d.launch()
 	d.expect("started")
 
@@ -319,7 +369,7 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	apk := buildTestAPK(t, "canvas_app.ahd", "Canvas Test", "dev.ahdcode.test.canvas", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.canvas")
 	d.install(apk)
-	d.run("logcat", "-c")
+	d.startLog()
 	d.launch()
 	d.expect("canvas started")
 	var area image.Rectangle
@@ -360,7 +410,7 @@ func TestAndroidDeviceSQLite(t *testing.T) {
 	apk := buildTestAPK(t, "sqlite_app.ahd", "SQLite Test", "dev.ahdcode.test.sqlite", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.sqlite")
 	d.install(apk)
-	d.run("logcat", "-c")
+	d.startLog()
 	d.launch()
 	d.expect("rows 0")
 	d.tap("add", magenta)
@@ -369,7 +419,7 @@ func TestAndroidDeviceSQLite(t *testing.T) {
 	d.expect("added 2")
 	d.shell("am", "force-stop", d.app)
 	d.expectExit()
-	d.run("logcat", "-c")
+	d.startLog()
 	d.launch()
 	d.expect("rows 2")
 	// The private folder can only be listed on a debuggable build or as root;

@@ -86,6 +86,9 @@ func OnResume() { host.Lifecycle("resume") }
 // Back reports the system back gesture: it closes the top screen.
 func Back() { host.Back() }
 
+// Trace turns the window loop's trace on or off; it goes to the device log.
+func Trace(on bool) { host.SetTrace(on) }
+
 // Frames is how many frames the window loop has drawn; the activity uses it
 // to keep a quick tap down until the loop has seen it.
 func Frames() int64 { return host.Frames() }

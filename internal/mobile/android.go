@@ -607,6 +607,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        // A test starts the activity with ahdcode_trace to log the window
+        // loop's transitions (screens shown and closed, Back, touches).
+        if (getIntent() != null && getIntent().getBooleanExtra("ahdcode_trace", false)) {
+            Ahdmobile.trace(true);
+        }
         Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
         view = new ScreenView(this);
         FrameLayout root = new FrameLayout(this);

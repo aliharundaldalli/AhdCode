@@ -71,6 +71,7 @@ func (s *stack) step(closing, programDone bool) (top *entry, visible, stop bool)
 	s.open = append(s.open, s.pending...)
 	s.pending = nil
 	if closing && len(s.open) > 0 {
+		tracef("closing the top surface (%d open)", len(s.open))
 		s.pop(nil)
 	}
 	if programDone {
@@ -140,12 +141,19 @@ func (s *stack) fail(err error) {
 	s.open, s.pending, s.shown = nil, nil, nil
 }
 
-// trace, set by AHDCODE_HOST_TRACE=1, writes the loop's transitions to
-// standard error with a timestamp, to place platform messages in time.
-var trace = os.Getenv("AHDCODE_HOST_TRACE") == "1"
+// trace, set by AHDCODE_HOST_TRACE=1 (or SetTrace), writes the loop's
+// transitions to standard error with a timestamp, to place platform messages
+// in time. On a phone standard error is the device log.
+var trace atomic.Bool
+
+func init() { trace.Store(os.Getenv("AHDCODE_HOST_TRACE") == "1") }
+
+// SetTrace turns the trace on or off; a phone's activity turns it on when
+// it was started for a test.
+func SetTrace(on bool) { trace.Store(on) }
 
 func tracef(format string, arguments ...any) {
-	if trace {
+	if trace.Load() {
 		fmt.Fprintf(os.Stderr, "host %s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, arguments...)...)
 	}
 }
@@ -223,7 +231,17 @@ var backRequested atomic.Bool
 // Back closes the top surface, as closing the window does on a desktop: on a
 // phone the system back gesture means "close this screen". A desktop never
 // calls it.
-func Back() { backRequested.Store(true) }
+func Back() {
+	tracef("back requested")
+	backRequested.Store(true)
+}
+
+// touchIDs and lastTouches let the trace report touches; only the loop
+// goroutine uses them.
+var (
+	touchIDs    []ebiten.TouchID
+	lastTouches int
+)
 
 // loop is the one game Ebitengine runs.
 type loop struct{}
@@ -233,7 +251,15 @@ func (loop) Update() error {
 	top, visible, stop := state.step(backRequested.Swap(false) || (running.Load() && ebiten.IsWindowBeingClosed()), programDone.Load())
 	state.mu.Unlock()
 	if stop {
+		tracef("the program has ended; the loop ends")
 		return ebiten.Termination
+	}
+	if trace.Load() {
+		touchIDs = ebiten.AppendTouchIDs(touchIDs[:0])
+		if len(touchIDs) != lastTouches {
+			tracef("touches %d", len(touchIDs))
+			lastTouches = len(touchIDs)
+		}
 	}
 	switch {
 	case !visible && !hidden && ebiten.IsWindowVisible():
