@@ -324,7 +324,7 @@ jobs:
     # inspection (TestAndroidAPKContents), not executed here.
     name: Android (APK build and emulator)
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       ANDROID_HOME: /home/runner/android-sdk
       ANDROID_SDK_ROOT: ""
@@ -391,7 +391,8 @@ jobs:
           AHDCODE_TEST_ANDROID: "1"
           AHDCODE_TEST_ANDROID_DEVICE: "1"
           AHDCODE_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/android-screenshots
-        run: go test -count=1 -v -timeout 40m -run 'TestAndroidDevice' ./internal/packaging
+        # Three times each: a flaky device behavior must show up here.
+        run: go test -count=3 -v -timeout 50m -run 'TestAndroidDevice' ./internal/packaging
 
       - name: Collect the device log
         if: always()
