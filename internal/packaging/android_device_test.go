@@ -409,6 +409,34 @@ func (d *device) layouts() []image.Point {
 	return sizes
 }
 
+// useSetting sets a secure setting for the test and restores its earlier
+// value, or its absence, when the test ends.
+func (d *device) useSetting(name, value string) {
+	d.t.Helper()
+	earlier := strings.TrimSpace(d.shell("settings", "get", "secure", name))
+	d.shell("settings", "put", "secure", name, value)
+	d.t.Cleanup(func() {
+		if earlier == "null" || earlier == "" {
+			exec.Command(d.adb, "shell", "settings", "delete", "secure", name).Run()
+		} else {
+			exec.Command(d.adb, "shell", "settings", "put", "secure", name, earlier).Run()
+		}
+	})
+}
+
+// imeState summarizes the input method manager's view, for a failure report.
+func (d *device) imeState() string {
+	methods, _ := exec.Command(d.adb, "shell", "dumpsys", "input_method").CombinedOutput()
+	var facts []string
+	for _, line := range strings.Split(string(methods), "\n") {
+		if regexp.MustCompile(`(?i)inputshown|showrequested|inputviewshown|hardkeyboard|mCurFocusedWindow`).MatchString(line) {
+			facts = append(facts, strings.TrimSpace(line))
+		}
+	}
+	setting, _ := exec.Command(d.adb, "shell", "settings", "get", "secure", "show_ime_with_hard_keyboard").CombinedOutput()
+	return "show_ime_with_hard_keyboard=" + strings.TrimSpace(string(setting)) + "\n" + strings.Join(facts, "\n")
+}
+
 // keyboardShown reports whether the on-screen keyboard is showing, as the
 // input method manager records it.
 func (d *device) keyboardShown() bool {
@@ -421,14 +449,7 @@ func (d *device) waitKeyboard(shown bool) {
 	deadline := time.Now().Add(20 * time.Second)
 	for d.keyboardShown() != shown {
 		if time.Now().After(deadline) {
-			methods, _ := exec.Command(d.adb, "shell", "dumpsys", "input_method").CombinedOutput()
-			var facts []string
-			for _, line := range strings.Split(string(methods), "\n") {
-				if regexp.MustCompile(`(?i)inputshown|showrequested|inputviewshown|hardkeyboard|mCurClient|mCurFocusedWindow`).MatchString(line) {
-					facts = append(facts, strings.TrimSpace(line))
-				}
-			}
-			d.fail("the on-screen keyboard is %v, want %v\ninput method state:\n%s", !shown, shown, strings.Join(facts, "\n"))
+			d.fail("the on-screen keyboard is %v, want %v\ninput method state:\n%s", !shown, shown, d.imeState())
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -466,8 +487,8 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d := newDevice(t, "dev.ahdcode.test.gui")
 	// This test types with hardware key events; the emulator reports a
 	// hardware keyboard, so the on-screen one stays hidden, as on a phone
-	// with a keyboard attached. (The keyboard test turns it on.)
-	d.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+	// with a keyboard attached. (The keyboard test turns it on, and back.)
+	d.useSetting("show_ime_with_hard_keyboard", "0")
 	d.install(apk)
 	d.startLog()
 	d.launch()
@@ -598,10 +619,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.install(apk)
 	// Show the on-screen keyboard even though the emulator reports a
 	// hardware keyboard, as a phone without one does.
-	d.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
-	t.Cleanup(func() {
-		exec.Command(d.adb, "shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0").Run()
-	})
+	d.useSetting("show_ime_with_hard_keyboard", "1")
 	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
 	d.shell("settings", "put", "system", "user_rotation", "0")
 	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
@@ -617,7 +635,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	time.Sleep(time.Second)
 	after := d.layouts()
 	if len(before) == 0 || len(after) <= len(before) || after[len(after)-1].Y >= before[len(before)-1].Y {
-		d.fail("the screen was not laid out above the keyboard: %v then %v", before, after)
+		d.fail("the screen was not laid out above the keyboard: %v then %v\n%s", before, after, d.imeState())
 	}
 	t.Logf("layout %v with the keyboard closed, %v open", before[len(before)-1], after[len(after)-1])
 	if input, ok := find(d.screenshot("keyboard-open"), cyan[0], cyan[1], cyan[2]); !ok || input.Min.Y < d.statusBarHeight() {
