@@ -429,27 +429,41 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Probe hardware virtualization
+        id: probe
+        # Hosted macOS runners are virtual machines; the emulator needs the
+        # Hypervisor framework (kern.hv_support = 1). Run 46659813667 found
+        # none ("Apple M1 (Virtual)", no kern.hv_support, HVF error:
+        # HV_UNSUPPORTED), so the steps below run only when it is offered.
         run: |
           uname -m
-          sysctl kern.hv_support || true
           sysctl machdep.cpu.brand_string || true
+          hv=$(sysctl -n kern.hv_support 2>/dev/null || echo 0)
+          echo "kern.hv_support=$hv"
+          echo "hv=$hv" >> "$GITHUB_OUTPUT"
+          if [ "$hv" != "1" ]; then
+            echo "::notice::No hypervisor on this runner: the ARM64 emulator cannot run here; ARM64 execution is not tested."
+          fi
 
       - name: Set up Go
+        if: steps.probe.outputs.hv == '1'
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
       - name: Set up JDK 21
+        if: steps.probe.outputs.hv == '1'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Install the Android SDK (android-sdk-license only)
+        if: steps.probe.outputs.hv == '1'
         run: tooling/android/install_sdk.sh "$ANDROID_HOME" --emulator
 
       - name: Start the ARM64 emulator
+        if: steps.probe.outputs.hv == '1'
         run: |
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force -n arm64 \
             -k "system-images;android-35;default;arm64-v8a" -d pixel_6
@@ -476,6 +490,7 @@ jobs:
           "$adb" shell wm dismiss-keyguard || true
 
       - name: Run the applications on ARM64
+        if: steps.probe.outputs.hv == '1'
         env:
           AHDCODE_TEST_ANDROID: "1"
           AHDCODE_TEST_ANDROID_DEVICE: "1"
@@ -484,7 +499,7 @@ jobs:
         run: go test -count=1 -v -timeout 50m -run 'TestAndroidDevice' ./internal/packaging
 
       - name: Show the emulator log on failure
-        if: failure()
+        if: failure() && steps.probe.outputs.hv == '1'
         run: tail -100 "$RUNNER_TEMP/emulator.log" || true
 
   linux-arm64-kvm-probe:
