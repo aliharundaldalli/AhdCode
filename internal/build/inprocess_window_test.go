@@ -162,10 +162,17 @@ func openWindows() string {
 
 func (live *liveProgram) typeText(text string) {
 	live.t.Helper()
+	// The focused window and the time xdotool took are logged: in run
+	// 46684764949 the helper-mode form lost typed text once (the Tab keys
+	// before and after it arrived), and this shows where if it happens again.
+	focused, _ := xtool("xdotool", "getwindowfocus")
+	began := time.Now()
 	// xdotool types non-ASCII text only in a UTF-8 locale (see xtool).
-	if output, err := xtool("xdotool", "type", "--delay", "80", text); err != nil {
+	output, err := xtool("xdotool", "type", "--delay", "80", text)
+	if err != nil {
 		live.t.Fatalf("xdotool type: %v %s", err, output)
 	}
+	live.t.Logf("typed %q into window %s in %v %s", text, strings.TrimSpace(string(focused)), time.Since(began).Round(time.Millisecond), strings.TrimSpace(string(output)))
 	time.Sleep(300 * time.Millisecond)
 }
 
