@@ -350,6 +350,17 @@ func (d *device) tapEnd(name string, color [3]uint8) {
 	d.shell("input", "tap", strconv.Itoa(area.Max.X-12), strconv.Itoa(center(area).Y))
 }
 
+// typeSlowly types ASCII text one key at a time, about 150 ms apart, a
+// person's typing speed. The keyboard test also types a whole string in one
+// command, which arrives within a few milliseconds (defect D7).
+func (d *device) typeSlowly(text string) {
+	d.t.Helper()
+	for _, character := range text {
+		d.shell("input", "text", string(character))
+		time.Sleep(150 * time.Millisecond)
+	}
+}
+
 // tapQuickly taps the points in one shell command, as fast as the device's
 // input tool can: each tap goes down and up within milliseconds.
 func (d *device) tapQuickly(points ...image.Point) {
@@ -503,7 +514,7 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	} else {
 		t.Logf("status bar %d px; first control at %v", top, input)
 	}
-	d.shell("input", "text", "Ayse")
+	d.typeSlowly("Ayse")
 	d.tap("save", magenta)
 	d.expect("save 1 name=Ayse")
 	save := d.tap("save", magenta)
@@ -646,7 +657,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	}
 
 	// Typing and deleting with key events through the keyboard's connection.
-	d.shell("input", "text", "Ayse")
+	d.typeSlowly("Ayse")
 	d.key("KEYCODE_DEL")
 	d.tap("save", magenta)
 	d.expect("save 1 name=Ays")
