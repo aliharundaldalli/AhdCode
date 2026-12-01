@@ -33,6 +33,8 @@ type mobileIME struct {
 	session  imeSession
 	focus    int64 // the field being edited, or 0
 	failed   bool
+	// composing is the last composing text, so the trace records changes.
+	composing string
 }
 
 func newMobileIME(w *window) platformIME {
@@ -58,7 +60,10 @@ func newMobileIME(w *window) platformIME {
 		}
 	}
 	i.composer.OnComposition = func(c *textinput.Composition) {
-		traceIME("composition %d bytes", len(c.Text()))
+		if text := c.Text(); text != i.composing {
+			traceIME("composition %d bytes", len(text))
+			i.composing = text
+		}
 		m.imeComposition(i.session.id, c.Text())
 	}
 	i.composer.OnCommit = func(c *textinput.Commit) {

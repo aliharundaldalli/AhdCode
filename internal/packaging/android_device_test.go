@@ -394,12 +394,11 @@ func (d *device) layouts() []image.Point {
 	return sizes
 }
 
-// keyboardShown reports whether the on-screen keyboard is showing, from the
-// window manager's insets.
+// keyboardShown reports whether the on-screen keyboard is showing, as the
+// input method manager records it.
 func (d *device) keyboardShown() bool {
 	d.t.Helper()
-	windows := d.shell("dumpsys", "window")
-	return regexp.MustCompile(`type=ime frame=\[[-\d]+,[-\d]+\]\[[-\d]+,[-\d]+\] visible=true`).MatchString(windows)
+	return strings.Contains(d.shell("dumpsys", "input_method"), "mInputShown=true")
 }
 
 func (d *device) waitKeyboard(shown bool) {
@@ -563,6 +562,13 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	d.traced("lifecycle pause")
 	d.launch()
 	d.traced("lifecycle resume")
+	// Tap once the Canvas is steadily on the screen again, as a person
+	// would: during the switch back from the launcher, a tap belongs to the
+	// system's transition, not to the application.
+	center = func() image.Point {
+		area := d.stableArea("canvas", cyan[0], cyan[1], cyan[2])
+		return image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
+	}()
 	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
 	if match := d.expectMatch(`click 8 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 0) || !near(match[2], 0) {
 		t.Fatalf("a tap after coming back reported %s", match[0])
