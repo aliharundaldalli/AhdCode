@@ -49,12 +49,13 @@ func TestManifestEscapesTheLabelAndAsksForNothing(t *testing.T) {
 	}
 }
 
-// The activity starts the program in its private folders before showing it,
-// forwards the lifecycle and back gesture, and keeps the view in the safe
-// area.
+// The activity keeps a quick tap down until the window loop has seen it,
+// starts the program in its private folders before showing it, forwards the
+// lifecycle and back gesture, and keeps the view in the safe area.
 func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
 	source := mainActivity("dev.ahdcode.app.x")
-	order := []string{"Ahdmobile.start(getFilesDir()", "new EbitenView(this)", "setOnApplyWindowInsetsListener",
+	order := []string{"class ScreenView extends EbitenView", "Ahdmobile.updates() - downAt >= 2", "MAX_HOLD_MS",
+		"Ahdmobile.start(getFilesDir()", "new ScreenView(this)", "setOnApplyWindowInsetsListener",
 		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
 		"Ahdmobile.onPause();", "view.suspendGame();", "view.resumeGame();", "Ahdmobile.onResume();", "Ahdmobile.back();"}
 	position := 0

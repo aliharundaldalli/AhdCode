@@ -206,6 +206,15 @@ func Lifecycle(kind string) {
 	}
 }
 
+// updates counts the loop's updates; see Updates.
+var updates atomic.Int64
+
+// Updates is how many times the loop has updated. A phone's touch screen
+// reports a finger as down or up, and Ebitengine reads that state once per
+// frame, so a tap shorter than a frame would never be seen; the activity
+// holds a lift back until the loop has updated with the finger down.
+func Updates() int64 { return updates.Load() }
+
 // backRequested is set by Back and taken by the next frame.
 var backRequested atomic.Bool
 
@@ -218,6 +227,7 @@ func Back() { backRequested.Store(true) }
 type loop struct{}
 
 func (loop) Update() error {
+	defer updates.Add(1)
 	state.mu.Lock()
 	top, visible, stop := state.step(backRequested.Swap(false) || (running.Load() && ebiten.IsWindowBeingClosed()), programDone.Load())
 	state.mu.Unlock()

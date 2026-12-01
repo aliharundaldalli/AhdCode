@@ -511,9 +511,14 @@ func mainActivity(id string) string {
 	return `package ` + id + `;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -524,11 +529,68 @@ import ` + id + `.ahdmobile.EbitenView;
 public class MainActivity extends Activity {
     private EbitenView view;
 
+    // ScreenView keeps a quick tap visible to the program. The window loop
+    // reads whether a finger is down once per frame; a tap that is lifted
+    // before the loop has updated with it down would be lost, so the lift is
+    // held back until the loop has updated twice since the finger went down
+    // (about two frames), or at most half a second.
+    static final class ScreenView extends EbitenView {
+        private static final long MAX_HOLD_MS = 500;
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private long downAt;
+        private MotionEvent heldUp;
+        private long heldSince;
+
+        ScreenView(Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                release();
+                downAt = Ahdmobile.updates();
+            } else if (action == MotionEvent.ACTION_UP && !seen()) {
+                release();
+                heldUp = MotionEvent.obtain(event);
+                heldSince = SystemClock.uptimeMillis();
+                handler.postDelayed(this::releaseWhenSeen, 8);
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
+
+        private boolean seen() {
+            return Ahdmobile.updates() - downAt >= 2;
+        }
+
+        private void releaseWhenSeen() {
+            if (heldUp == null) {
+                return;
+            }
+            if (seen() || SystemClock.uptimeMillis() - heldSince >= MAX_HOLD_MS) {
+                release();
+            } else {
+                handler.postDelayed(this::releaseWhenSeen, 8);
+            }
+        }
+
+        private void release() {
+            if (heldUp != null) {
+                MotionEvent up = heldUp;
+                heldUp = null;
+                super.onTouchEvent(up);
+                up.recycle();
+            }
+        }
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
-        view = new EbitenView(this);
+        view = new ScreenView(this);
         FrameLayout root = new FrameLayout(this);
         root.addView(view, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
