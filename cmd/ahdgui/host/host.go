@@ -257,7 +257,12 @@ func (loop) Update() error {
 	if trace.Load() {
 		touchIDs = ebiten.AppendTouchIDs(touchIDs[:0])
 		if len(touchIDs) != lastTouches {
-			tracef("touches %d", len(touchIDs))
+			var where []string
+			for _, id := range touchIDs {
+				x, y := ebiten.TouchPosition(id)
+				where = append(where, fmt.Sprintf("%d@%d,%d", id, x, y))
+			}
+			tracef("touches %d %v (frame %d)", len(touchIDs), where, frames.Load())
 			lastTouches = len(touchIDs)
 		}
 	}

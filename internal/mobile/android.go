@@ -545,9 +545,16 @@ public class MainActivity extends Activity {
             super(context);
         }
 
+        static boolean trace;
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
+            if (trace) {
+                android.util.Log.d("AhdCode", "touch " + MotionEvent.actionToString(action) + " id "
+                    + event.getPointerId(event.getActionIndex()) + " at " + event.getX() + "," + event.getY()
+                    + " frames " + Ahdmobile.frames() + " down at " + downAt + " held " + (heldUp != null));
+            }
             if (action == MotionEvent.ACTION_DOWN) {
                 release();
                 downAt = Ahdmobile.frames();
@@ -596,6 +603,9 @@ public class MainActivity extends Activity {
 
         private void release() {
             if (heldUp != null) {
+                if (trace) {
+                    android.util.Log.d("AhdCode", "touch lift released at frames " + Ahdmobile.frames());
+                }
                 MotionEvent up = heldUp;
                 heldUp = null;
                 super.onTouchEvent(up);
@@ -611,6 +621,7 @@ public class MainActivity extends Activity {
         // loop's transitions (screens shown and closed, Back, touches).
         if (getIntent() != null && getIntent().getBooleanExtra("ahdcode_trace", false)) {
             Ahdmobile.trace(true);
+            ScreenView.trace = true;
         }
         Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
         view = new ScreenView(this);

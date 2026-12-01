@@ -59,7 +59,7 @@ func (d *device) startLog() {
 	d.t.Helper()
 	d.stopLog()
 	d.run("logcat", "-c")
-	command := exec.Command(d.adb, "logcat", "-v", "brief", "GoLog:I", "AndroidRuntime:E", "DEBUG:*",
+	command := exec.Command(d.adb, "logcat", "-v", "brief", "GoLog:I", "AhdCode:D", "AndroidRuntime:E", "DEBUG:*",
 		"ActivityManager:I", "ActivityTaskManager:I", "*:S")
 	output, err := command.StdoutPipe()
 	if err != nil {
