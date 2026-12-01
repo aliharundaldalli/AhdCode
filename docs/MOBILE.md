@@ -80,9 +80,17 @@ for Android.
 - **Safe area.** Nothing is drawn under the status bar, the navigation bar,
   a display cutout or the on-screen keyboard.
 - **Touch.** A tap is a click, dragging a finger is a drag, and there is no
-  hover. Only the first finger counts.
-- **Keyboard.** A hardware keyboard types into the focused TextInput.
-  Opening the on-screen keyboard for a TextInput is not implemented yet.
+  hover. Only the first finger counts. Every touch is delivered in order, so
+  no tap is lost however quick, and a long press lasts as long as the finger
+  stays down; a Button clicks when the finger lifts.
+- **Keyboard.** Tapping a TextInput, PasswordInput or TextArea opens the
+  phone's on-screen keyboard and the screen is laid out above it. Typing,
+  deleting, the keyboard's corrections and composing text (shown underlined
+  at the caret until it is chosen) all reach the field; text the keyboard is
+  still composing is kept when the focus moves. Closing the keyboard (Back)
+  takes the focus from the field and does not close the screen. A hardware
+  keyboard types as well. A TextArea does not show composing text until it is
+  committed.
 - **Pause and resume.** `GUI.onPause` and `GUI.onResume` run when the
   application goes to the background and comes back (see
   [GUI](GUI.md#application-pause-and-resume)). Save or commit in the pause
@@ -107,16 +115,20 @@ which commit passed which test is recorded in
 | Check | Test |
 | --- | --- |
 | The APK holds an AArch64 and an x86-64 library, each needing only Android system libraries, aligned for 16 KiB pages, stored uncompressed and page-aligned; manifest, signature and alignment verify | `TestAndroidAPKContents` |
-| A GUI program starts, taps reach the right controls inside the safe area, a hardware keyboard types, Home and return pause and resume once each, Back closes a second screen and then the program, and the application ends | `TestAndroidDeviceGUI` (x86_64 emulator, Android 15) |
-| A Canvas fills the screen and a tap reports Canvas coordinates | `TestAndroidDeviceCanvas` |
+| A GUI program starts, taps reach the right controls inside the safe area, quick taps in a row and a long press click the right number of times, Home and return pause and resume once each, Back closes a second screen and then the program, and the application ends | `TestAndroidDeviceGUI` (x86_64 emulator, Android 15) |
+| A Canvas keeps its proportions; taps report Canvas coordinates, also five in a row and after coming back from the background | `TestAndroidDeviceCanvas` |
+| The on-screen keyboard opens and the screen is laid out above it; typing, deleting, Turkish letters, emoji, composing text; Back closes the keyboard only; text kept across rotation and the background | `TestAndroidDeviceKeyboard` |
 | Rows committed to SQLite survive the process being killed | `TestAndroidDeviceSQLite` |
 
 ## Not verified yet
 
 - No run on an ARM64 phone or ARM64 emulator: the ARM64 library is checked
-  by inspection only.
+  by inspection only. Hosted CI runners cannot run an ARM64 emulator (see the
+  QA report); [the phone procedure](qa/v3.0/android-device-procedure.md) runs
+  the same tests on a real phone.
 - No run on Android versions other than the CI emulator's.
-- The on-screen keyboard, IME composition, rotation while a program runs,
-  multi-touch, and accessibility (screen readers) are not handled or not
-  tested.
+- Real keyboards' own behavior (Turkish layouts, composing keyboards) is
+  covered by the phone procedure's manual checks; CI sends Turkish letters,
+  emoji and composing text through the input method connection.
+- Multi-touch gestures and accessibility (screen readers) are not handled.
 - iOS.

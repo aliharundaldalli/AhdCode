@@ -79,9 +79,16 @@ Dil değişmez. Aynı program masaüstü ve Android için derlenir.
 - **Güvenli alan.** Durum çubuğu, gezinme çubuğu, ekran çentiği ya da ekran
   klavyesi altına hiçbir şey çizilmez.
 - **Dokunma.** Dokunmak tıklamadır, parmağı sürüklemek sürüklemedir, üzerine
-  gelme (hover) yoktur. Yalnızca ilk parmak sayılır.
-- **Klavye.** Donanım klavyesi odaktaki TextInput'a yazar. Bir TextInput
-  için ekran klavyesini açmak henüz yoktur.
+  gelme (hover) yoktur. Yalnızca ilk parmak sayılır. Her dokunuş sırasıyla
+  iletilir; ne kadar kısa olursa olsun hiçbir dokunuş kaybolmaz, uzun basış
+  parmak kalktığı ana kadar sürer; Button parmak kalkınca tıklanır.
+- **Klavye.** TextInput, PasswordInput ya da TextArea'ya dokunmak telefonun
+  ekran klavyesini açar ve ekran klavyenin üstüne yeniden yerleşir. Yazma,
+  silme, klavyenin düzeltmeleri ve birleştirilen metin (seçilene kadar
+  imleçte altı çizili gösterilir) alana ulaşır; odak değişince klavyenin
+  birleştirmekte olduğu metin korunur. Klavyeyi kapatmak (Geri) alanın
+  odağını alır, ekranı kapatmaz. Donanım klavyesi de yazar. TextArea,
+  birleştirilen metni commit edilene kadar göstermez.
 - **Duraklatma ve devam.** `GUI.onPause` ve `GUI.onResume`, uygulama arka
   plana gidip geri geldiğinde çalışır (bkz.
   [GUI](GUI_TR.md)). Duraklatma işleyicisinde kaydedin ya da commit edin:
@@ -106,15 +113,22 @@ hangi commit'in hangi testi geçtiği
 | Kontrol | Test |
 | --- | --- |
 | APK bir AArch64 ve bir x86-64 kütüphanesi içerir; her biri yalnızca Android sistem kütüphanelerine ihtiyaç duyar, 16 KiB sayfalara hizalıdır, sıkıştırılmadan ve sayfa hizalı saklanır; manifest, imza ve hizalama doğrulanır | `TestAndroidAPKContents` |
-| GUI programı başlar, dokunuşlar güvenli alan içindeki doğru kontrollere ulaşır, donanım klavyesi yazar, Home ve geri dönüş birer kez duraklatır ve devam ettirir, Geri önce ikinci ekranı sonra programı kapatır, uygulama biter | `TestAndroidDeviceGUI` (x86_64 emülatör, Android 15) |
-| Canvas ekranı doldurur, dokunuş Canvas koordinatlarını bildirir | `TestAndroidDeviceCanvas` |
+| GUI programı başlar, dokunuşlar güvenli alan içindeki doğru kontrollere ulaşır, art arda hızlı dokunuşlar ve uzun basış doğru sayıda tıklar, Home ve geri dönüş birer kez duraklatır ve devam ettirir, Geri önce ikinci ekranı sonra programı kapatır, uygulama biter | `TestAndroidDeviceGUI` (x86_64 emülatör, Android 15) |
+| Canvas oranını korur; dokunuşlar Canvas koordinatlarını bildirir, art arda beş dokunuş ve arka plandan dönüşten sonra da | `TestAndroidDeviceCanvas` |
+| Ekran klavyesi açılır ve ekran üstüne yerleşir; yazma, silme, Türkçe harfler, emoji, birleştirilen metin; Geri yalnızca klavyeyi kapatır; metin döndürme ve arka plan sonrasında korunur | `TestAndroidDeviceKeyboard` |
 | SQLite'a commit edilen satırlar sürecin öldürülmesinden sonra kalır | `TestAndroidDeviceSQLite` |
 
 ## Henüz doğrulanmayanlar
 
 - ARM64 bir telefonda ya da ARM64 emülatörde çalıştırma yok: ARM64
-  kütüphanesi yalnızca incelemeyle kontrol edilir.
+  kütüphanesi yalnızca incelemeyle kontrol edilir. Barındırılan CI
+  makineleri ARM64 emülatörü çalıştıramaz (bkz. QA raporu);
+  [telefon prosedürü](qa/v3.0/android-device-procedure.md) aynı testleri
+  gerçek bir telefonda çalıştırır.
 - CI emülatöründekinden başka Android sürümlerinde çalıştırma yok.
-- Ekran klavyesi, IME birleştirme, program çalışırken döndürme, çoklu dokunma
-  ve erişilebilirlik (ekran okuyucular) ele alınmadı ya da test edilmedi.
+- Gerçek klavyelerin kendi davranışı (Türkçe düzenler, birleştirmeli
+  klavyeler) telefon prosedürünün elle kontrolleriyle kapsanır; CI Türkçe
+  harfleri, emojiyi ve birleştirilen metni giriş yöntemi bağlantısı
+  üzerinden gönderir.
+- Çoklu dokunma hareketleri ve erişilebilirlik (ekran okuyucular) yoktur.
 - iOS.
