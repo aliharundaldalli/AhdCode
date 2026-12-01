@@ -92,6 +92,7 @@ device log could not be relied on after a failure (now read as a stream).
 | 46556776527 | `3baadd8` | trace shows D6 |
 | 46559548461 | `dc83dd8` | GUI and SQLite pass end to end; Canvas: second tap lost (R1) |
 | 46560738089 | `92ebd61` | **success**: GUI, Canvas, SQLite pass |
+| 46561821754 | `59bd89f` | **success**, each device test three times: 9 of 9 pass; the whole run (all 18 jobs) is green |
 
 The other jobs of these runs (desktop core, native suites, real windows on
 Linux/macOS/Windows, packaging, databases) are listed in each run; desktop
@@ -113,7 +114,7 @@ changes and again after D6:
 
 | ID | Severity | Item |
 | --- | --- | --- |
-| R1 | MAJOR | Intermittent: in run 46559548461 the Canvas program lost its second tap; the same code passed in run 46560738089. Not explained yet. CI now runs each device test three times, and the activity logs every touch event with `ahdcode_trace`, so the next occurrence shows where the tap stopped |
+| R1 | MAJOR | Intermittent: in run 46559548461 the Canvas program lost its second tap; the same code passed in run 46560738089. Not explained yet. CI now runs each device test three times (run 46561821754: 9 of 9 passed), and the activity logs every touch event with `ahdcode_trace`, so the next occurrence shows where the tap stopped |
 | R2 | MAJOR | No run on an ARM64 device or ARM64 emulator; the ARM64 library is checked by inspection only. The x86_64 emulator runs the x86-64 library built from the same source |
 | R3 | MAJOR | The on-screen keyboard does not open for a TextInput (a hardware keyboard works). Phase 2 next step: Ebitengine's text input on the activity's view |
 | R4 | MINOR | An Android build fetches `ebitenmobile`, gomobile and their dependencies through the Go module proxy (checksummed), unlike the offline desktop build |
