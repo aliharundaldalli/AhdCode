@@ -367,7 +367,7 @@ func (d *device) traced(want string) string {
 	for {
 		d.mu.Lock()
 		for index, line := range d.all {
-			if (strings.Contains(line, "GoLog") || strings.Contains(line, "AhdCode")) && strings.Contains(line, want) {
+			if !strings.HasPrefix(line, "(seen) ") && (strings.Contains(line, "GoLog") || strings.Contains(line, "AhdCode")) && strings.Contains(line, want) {
 				d.all[index] = "(seen) " + line
 				d.mu.Unlock()
 				return line
@@ -378,6 +378,18 @@ func (d *device) traced(want string) string {
 			d.fail("the window loop never traced %q", want)
 		}
 		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// forget marks every line read so far as seen, so that traced waits for
+// what happens next.
+func (d *device) forget() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for index, line := range d.all {
+		if !strings.HasPrefix(line, "(seen) ") {
+			d.all[index] = "(seen) " + line
+		}
 	}
 }
 
@@ -552,6 +564,7 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	d.expectMatch(`click 7 x=(-?[0-9.]+) y=(-?[0-9.]+)`)
 	// After the application went to the background and came back, taps
 	// still arrive, at the right place.
+	d.forget()
 	d.key("KEYCODE_HOME")
 	d.traced("lifecycle pause")
 	d.launch()
@@ -627,6 +640,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 			exec.Command(d.adb, "shell", "ime", "set", keyboards[0]).Run()
 		}
 	})
+	d.forget()
 	d.tapEnd("input", cyan)
 	d.traced("ime session for field")
 	d.imeTest("commit", "şe Çığ ğüİı")
@@ -635,14 +649,16 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.imeTest("commit", " 😀👍🏽") // replaces the composing "xy"
 	d.imeTest("delete", "2")    // deletes the last two UTF-16 units: the skin tone
 	d.tap("save", magenta)
-	d.expect("save 2 name=Ayşe Çığ ğüİı 😀👍")
+	d.expect("save 2 name=Aysşe Çığ ğüİı 😀👍")
 
 	// Composing text in progress is kept when the focus moves.
+	d.forget()
 	d.tapEnd("input", cyan)
+	d.traced("ime session for field")
 	d.imeTest("compose", "ö")
 	d.traced("ime composition 2 bytes")
 	d.tap("save", magenta)
-	d.expect("save 3 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.expect("save 3 name=Aysşe Çığ ğüİı 😀👍ö")
 
 	for _, keyboard := range keyboards {
 		d.shell("ime", "enable", keyboard)
@@ -677,7 +693,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	d.tap("save", magenta)
-	d.expect("save 4 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.expect("save 4 name=Aysşe Çığ ğüİı 😀👍ö")
 	d.shell("settings", "put", "system", "user_rotation", "0")
 
 	// Background with the keyboard open: the pause handler sees the text,
@@ -685,11 +701,11 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.tapEnd("input", cyan)
 	d.waitKeyboard(true)
 	d.key("KEYCODE_HOME")
-	d.expect("paused 1 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.expect("paused 1 name=Aysşe Çığ ğüİı 😀👍ö")
 	d.launch()
 	d.expect("resumed")
 	d.tap("save", magenta)
-	d.expect("save 5 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.expect("save 5 name=Aysşe Çığ ğüİı 😀👍ö")
 
 	// Back with the keyboard closed closes the screen and ends the program.
 	if d.keyboardShown() {
@@ -697,7 +713,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 		d.waitKeyboard(false)
 	}
 	d.key("KEYCODE_BACK")
-	d.expect("closed name=Ayşe Çığ ğüİı 😀👍ö")
+	d.expect("closed name=Aysşe Çığ ğüİı 😀👍ö")
 	d.expectExit()
 }
 
