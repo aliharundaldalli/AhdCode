@@ -261,13 +261,15 @@ func drawWidget(img *image.RGBA, face font.Face, f frame, w *widget) {
 			text(img, face, inner, inner.Min.X, box, w.placeholder, colorMuted)
 			return
 		}
-		shown := w.text
+		// An input method's composing text shows at the caret (ime.go).
+		shown, caret, preeditStart, preeditEnd := m.shownText(w)
 		if w.kind == kindPassword {
 			// A PasswordInput never draws its text: one dot per character.
 			shown = []rune(strings.Repeat(maskRune, len(w.text)))
+			caret, preeditStart, preeditEnd = w.caret, w.caret, w.caret
 		}
 		// Keep the caret inside the field: scroll the text horizontally.
-		caretX := font.MeasureString(face, string(shown[:w.caret])).Ceil()
+		caretX := font.MeasureString(face, string(shown[:caret])).Ceil()
 		if caretX-w.scroll > inner.Dx()-line {
 			w.scroll = caretX - inner.Dx() + line
 		}
@@ -276,6 +278,12 @@ func drawWidget(img *image.RGBA, face font.Face, f frame, w *widget) {
 		}
 		paintSelection(img, face, inner, inner.Min.X, w.scroll, shown, w.anchor, w.caret, inner.Min.Y, inner.Max.Y)
 		text(img, face, inner, inner.Min.X-w.scroll, box, string(shown), foreground)
+		if preeditEnd > preeditStart {
+			// Underline the composing text, as input methods expect.
+			from := inner.Min.X - w.scroll + font.MeasureString(face, string(shown[:preeditStart])).Ceil()
+			to := inner.Min.X - w.scroll + font.MeasureString(face, string(shown[:preeditEnd])).Ceil()
+			fill(img, image.Rect(from, inner.Max.Y-3*line, to, inner.Max.Y-2*line).Intersect(inner), foreground)
+		}
 		if focused && f.caretVisible {
 			x := inner.Min.X + caretX - w.scroll
 			fill(img, image.Rect(x, inner.Min.Y+2*line, x+line, inner.Max.Y-2*line).Intersect(inner), foreground)

@@ -49,12 +49,18 @@ func TestManifestEscapesTheLabelAndAsksForNothing(t *testing.T) {
 	}
 }
 
-// The activity keeps a quick tap down until the window loop has seen it,
+// The activity reports every touch event to the window loop's queue,
 // starts the program in its private folders before showing it, forwards the
 // lifecycle and back gesture, and keeps the view in the safe area.
 func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
-	source := mainActivity("dev.ahdcode.app.x")
-	order := []string{"class ScreenView extends EbitenView", "keyCode == android.view.KeyEvent.KEYCODE_BACK", "Ahdmobile.frames() - downAt >= 2", "MAX_HOLD_MS",
+	source := mainActivity("dev.ahdcode.app.x", false)
+	if strings.Contains(source, "IME_TEST") {
+		t.Fatal("a release activity carries the input method test hook")
+	}
+	if hooked := mainActivity("dev.ahdcode.app.x", true); !strings.Contains(hooked, "\"android.permission.DUMP\"") || !strings.Contains(hooked, "dev.ahdcode.app.x.IME_TEST") {
+		t.Fatal("the test hook is missing or not restricted")
+	}
+	order := []string{"class ScreenView extends EbitenView", "Ahdmobile.touch(kind, id,", "keyCode == android.view.KeyEvent.KEYCODE_BACK",
 		"Ahdmobile.start(getFilesDir()", "new ScreenView(this)", "setOnApplyWindowInsetsListener",
 		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
 		"Ahdmobile.onPause();", "view.suspendGame();", "view.resumeGame();", "Ahdmobile.onResume();", "Ahdmobile.back();"}

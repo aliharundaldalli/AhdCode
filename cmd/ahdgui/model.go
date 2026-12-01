@@ -241,6 +241,10 @@ type model struct {
 	// children while they are placed. Zero means no scroll offer is active.
 	wrapOffer int
 	widgets   map[int64]*widget
+	// preeditID is the field showing an input method's composing text
+	// preedit at its caret (a phone's keyboard; see ime.go), or 0.
+	preeditID int64
+	preedit   []rune
 	order     []int64 // creation order, which is also focus (Tab) order
 	root      int64
 	next      int64

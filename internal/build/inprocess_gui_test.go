@@ -410,3 +410,22 @@ func TestInProcessWindowingCompilesForDesktopTargets(t *testing.T) {
 		}
 	}
 }
+
+// The helpers' cores are engine-free: only window driver files may import
+// Ebitengine, so another platform driver can replace them.
+func TestGUIArchiveCoresAreEngineFree(t *testing.T) {
+	for _, core := range []string{"gui/core/", "graphics/core/"} {
+		files, err := guivendor.Under(core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) == 0 {
+			t.Fatalf("no files under %s", core)
+		}
+		for name, source := range files {
+			if strings.Contains(string(source), "github.com/hajimehoshi/ebiten") {
+				t.Errorf("%s%s imports Ebitengine; list it among its helper's window driver files in serve.go", core, name)
+			}
+		}
+	}
+}

@@ -54,7 +54,7 @@ window.wait()
 		filepath.Join(MobileEntryPackage, "ahdmobile.go"):              "func Start(files, cache string) {",
 		filepath.Join("ahdinprocess", "host", "main_mobile.go"):        "//go:build android || ios",
 		filepath.Join("ahdinprocess", "host", "main_desktop.go"):       "//go:build !android && !ios",
-		filepath.Join("ahdinprocess", "ahdgui", "inprocess_mobile.go"): "func init() { fillScreen = true }",
+		filepath.Join("ahdinprocess", "ahdgui", "inprocess_mobile.go"): "touchEvents = host.NextTouch",
 		filepath.Join("ahdinprocess", "ahdgui", "inprocess_driver.go"): "func (w *window) Lifecycle(kind string)",
 		"go.mod": "\ngo 1.26.0\n",
 	} {
@@ -64,7 +64,7 @@ window.wait()
 		}
 	}
 	entrySource, _ := os.ReadFile(filepath.Join(root, MobileEntryPackage, "ahdmobile.go"))
-	for _, want := range []string{"func OnPause() { host.Lifecycle(\"pause\") }", "func OnResume() { host.Lifecycle(\"resume\") }", "func Back() { host.Back() }", "func Frames() int64 { return host.Frames() }", "os.Chdir(files)", "os.Setenv(\"TMPDIR\", cache)"} {
+	for _, want := range []string{"func OnPause() { host.Lifecycle(\"pause\") }", "func OnResume() { host.Lifecycle(\"resume\") }", "func Back() { host.Back() }", "func Touch(kind, id int, x, y float64) { host.Touch(kind, id, x, y) }", "os.Chdir(files)", "os.Setenv(\"TMPDIR\", cache)"} {
 		if !strings.Contains(string(entrySource), want) {
 			t.Errorf("ahdmobile lacks %q", want)
 		}

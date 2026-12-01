@@ -1,0 +1,97 @@
+//go:build android || ios
+
+package main
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"os"
+
+	"github.com/hajimehoshi/ebiten/v2/exp/textinput"
+)
+
+// On a phone a focused text field opens the platform's on-screen keyboard
+// through Ebitengine's input method support: a session starts when a field
+// takes the focus and ends when it loses it; composing text is shown at the
+// caret; commits are typed or replace the text around the caret (ime.go).
+func init() { newPlatformIME = newMobileIME }
+
+type mobileIME struct {
+	w        *window
+	composer textinput.Composer
+	session  imeSession
+	focus    int64 // the field being edited, or 0
+	failed   bool
+}
+
+func newMobileIME(w *window) platformIME {
+	i := &mobileIME{w: w}
+	m := w.session.model
+	i.composer.OnNewSession = func() *textinput.SessionOptions {
+		session, ok := m.imeFocus()
+		if !ok || session.id != i.focus {
+			return nil
+		}
+		i.session = session
+		scale := w.scale
+		if scale <= 0 {
+			scale = 1
+		}
+		x, y := int(math.Floor(float64(session.caretX)*scale)), int(math.Floor(float64(session.caretY)*scale))
+		height := max(int(math.Ceil(float64(session.caretH)*scale)), 1)
+		return &textinput.SessionOptions{
+			CaretBounds:     image.Rect(x, y, x+1, y+height),
+			TextBeforeCaret: session.before,
+			TextAfterCaret:  session.after,
+		}
+	}
+	i.composer.OnComposition = func(c *textinput.Composition) {
+		m.imeComposition(i.session.id, c.Text())
+	}
+	i.composer.OnCommit = func(c *textinput.Commit) {
+		before, after := c.IsSurroundingTextReplaced()
+		prefix, suffix := c.SurroundingText()
+		m.imeCommit(i.session, c.Text(), before || after, prefix, suffix)
+	}
+	i.composer.OnEndByUser = func() {
+		m.imeEnded(i.session.id)
+		i.focus = 0
+	}
+	return i
+}
+
+func (i *mobileIME) update() bool {
+	if i.failed {
+		return false
+	}
+	focus := i.w.session.model.focusedEditable()
+	if focus != i.focus {
+		if i.focus != 0 {
+			// Keep what was being composed, as a desktop field keeps what
+			// was typed when the focus moves.
+			i.composer.Confirm()
+		}
+		i.focus = focus
+	}
+	if i.focus == 0 {
+		return false
+	}
+	handled, err := i.composer.Update()
+	if err != nil {
+		// The platform refused text input; typing from a hardware keyboard
+		// still works through the key events.
+		fmt.Fprintln(os.Stderr, "ahdgui: the on-screen keyboard is not available:", err)
+		i.failed = true
+		return false
+	}
+	return handled
+}
+
+func (i *mobileIME) editing() bool { return i.focus != 0 && !i.failed }
+
+func (i *mobileIME) restart() {
+	if i.focus != 0 {
+		i.composer.Confirm()
+	}
+}

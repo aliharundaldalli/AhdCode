@@ -11,7 +11,7 @@ import (
 // Window driver files use Ebitengine. They run in the helper process and in
 // a program built in-process (internal/build), unchanged:
 //
-//	window.go, events.go
+//	window.go, events.go, touch.go
 //
 // Process files exist only in the helper executable:
 //

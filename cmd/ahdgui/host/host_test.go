@@ -182,3 +182,63 @@ func TestBackClosesTheTopSurfaceOnce(t *testing.T) {
 		t.Fatal("one back gesture closed more than one surface")
 	}
 }
+
+func resetTouches(t *testing.T, outsideW, outsideH, imageW, imageH float64) {
+	t.Helper()
+	touches.Lock()
+	touches.events = nil
+	touches.outsideW, touches.outsideH, touches.imageW, touches.imageH = outsideW, outsideH, imageW, imageH
+	touches.Unlock()
+	t.Cleanup(func() {
+		touches.Lock()
+		touches.events = nil
+		touches.Unlock()
+	})
+}
+
+// Touches come out in order, mapped from the view to the shown image as
+// Ebitengine maps them: scaled to fit keeping proportions, and centered.
+func TestTouchesKeepOrderAndMapToTheShownImage(t *testing.T) {
+	// A 200×200 Canvas drawn at scale 2 (400×400) in a 400×800 view: it
+	// fills the width and is centered vertically, 200 points from the top.
+	resetTouches(t, 400, 800, 400, 400)
+	Touch(0, 0, 200, 400) // the middle of the view
+	Touch(2, 0, 300, 300)
+	kind, id, x, y, ok := NextTouch()
+	if !ok || kind != 0 || id != 0 || x != 200 || y != 200 {
+		t.Fatalf("first %v %v %v %v %v", kind, id, x, y, ok)
+	}
+	kind, _, x, y, ok = NextTouch()
+	if !ok || kind != 2 || x != 300 || y != 100 {
+		t.Fatalf("second %v %v %v %v", kind, x, y, ok)
+	}
+	if _, _, _, _, ok := NextTouch(); ok {
+		t.Fatal("the queue is not empty")
+	}
+}
+
+// A full queue drops moves, never a finger going down or up.
+func TestFullTouchQueueDropsOnlyMoves(t *testing.T) {
+	resetTouches(t, 100, 100, 100, 100)
+	Touch(0, 0, 1, 1)
+	for i := 0; i < maxTouchEvents+10; i++ {
+		Touch(1, 0, 2, 2)
+	}
+	Touch(2, 0, 3, 3)
+	var downs, ups int
+	for {
+		kind, _, _, _, ok := NextTouch()
+		if !ok {
+			break
+		}
+		switch kind {
+		case 0:
+			downs++
+		case 2:
+			ups++
+		}
+	}
+	if downs != 1 || ups != 1 {
+		t.Fatalf("downs %d ups %d", downs, ups)
+	}
+}

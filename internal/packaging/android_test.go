@@ -86,7 +86,10 @@ func buildTestAPK(t *testing.T, program, name, appID, targets string) string {
 	if keep := os.Getenv("AHDCODE_TEST_APK_DIR"); keep != "" {
 		output = keep
 	}
-	result := Package(Options{Entry: entry, Name: name, Output: output, Target: targets, AppID: appID})
+	// Device tests drive the input method through the test hook; the
+	// contents test checks an APK built exactly as users build it.
+	result := Package(Options{Entry: entry, Name: name, Output: output, Target: targets, AppID: appID,
+		AndroidTestHooks: os.Getenv("AHDCODE_TEST_ANDROID_DEVICE") == "1"})
 	if result.Application == "" {
 		t.Fatalf("packaging %s failed:\n%s", program, diagnosticText(result))
 	}
@@ -144,6 +147,14 @@ func TestAndroidAPKContents(t *testing.T) {
 				if program.Type == elf.PT_LOAD && program.Align < 16384 {
 					t.Errorf("%s has a LOAD segment aligned to %d", file.Name, program.Align)
 				}
+			}
+		}
+		if file.Name == "classes.dex" {
+			stream, _ := file.Open()
+			dex, _ := io.ReadAll(stream)
+			stream.Close()
+			if bytes.Contains(dex, []byte("IME_TEST")) {
+				t.Error("a release APK carries the input method test hook")
 			}
 		}
 		if strings.HasSuffix(file.Name, ".jar") || strings.Contains(file.Name, "ndk") || strings.HasSuffix(file.Name, ".keystore") {

@@ -115,6 +115,9 @@ type AndroidApp struct {
 	// (~/.android/debug.keystore, created by keytool if missing, as the
 	// Android tools do); a debug-signed APK is for testing, not for a store.
 	Keystore, KeystorePassword, KeyAlias, KeyPassword string
+	// TestHooks adds the input method test receiver to the activity (see
+	// imeTestHook). Only Android device tests build with it.
+	TestHooks bool
 }
 
 // The oldest Android version AhdCode applications run on (Android 6.0).
@@ -260,7 +263,7 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 	if err := os.MkdirAll(filepath.Dir(sourceFile), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(sourceFile, []byte(mainActivity(app.ID)), 0o600); err != nil {
+	if err := os.WriteFile(sourceFile, []byte(mainActivity(app.ID, app.TestHooks)), 0o600); err != nil {
 		return err
 	}
 	jarPath := filepath.Join(work, "classes.jar")
@@ -507,7 +510,11 @@ func androidManifest(app AndroidApp, icon bool) string {
 // system bars, a display cutout and the on-screen keyboard are applied as
 // padding, so the program never draws or receives taps under them (Android
 // 15 draws every application edge to edge).
-func mainActivity(id string) string {
+func mainActivity(id string, testHooks bool) string {
+	hook, call := "", ""
+	if testHooks {
+		hook, call = imeTestHook(id), "\n        startInputMethodTestHook();"
+	}
 	return `package ` + id + `;
 
 import android.app.Activity;
@@ -515,9 +522,6 @@ import android.content.Context;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -529,41 +533,41 @@ import ` + id + `.ahdmobile.EbitenView;
 public class MainActivity extends Activity {
     private EbitenView view;
 
-    // ScreenView keeps a quick tap visible to the program. The window loop
-    // reads whether a finger is down once at the start of each frame; a tap
-    // lifted before a frame has started with it down would be lost, so the
-    // lift is held back until two frames have been drawn since the finger
-    // went down, or at most half a second.
+    // ScreenView reports every touch event to the program's window loop, in
+    // order, before Ebitengine sees it. The loop takes them as a queue, so no
+    // tap is lost however short it is or however slowly frames are drawn,
+    // and a long press lasts exactly as long as the finger stays down.
     static final class ScreenView extends EbitenView {
-        private static final long MAX_HOLD_MS = 500;
-        private final Handler handler = new Handler(Looper.getMainLooper());
-        private long downAt;
-        private MotionEvent heldUp;
-        private long heldSince;
+        static boolean trace;
 
         ScreenView(Context context) {
             super(context);
         }
 
-        static boolean trace;
-
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
-            if (trace) {
-                android.util.Log.d("AhdCode", "touch " + MotionEvent.actionToString(action) + " id "
-                    + event.getPointerId(event.getActionIndex()) + " at " + event.getX() + "," + event.getY()
-                    + " frames " + Ahdmobile.frames() + " down at " + downAt + " held " + (heldUp != null));
-            }
-            if (action == MotionEvent.ACTION_DOWN) {
-                release();
-                downAt = Ahdmobile.frames();
-            } else if (action == MotionEvent.ACTION_UP && !seen()) {
-                release();
-                heldUp = MotionEvent.obtain(event);
-                heldSince = SystemClock.uptimeMillis();
-                handler.postDelayed(this::releaseWhenSeen, 8);
-                return true;
+            int index = event.getActionIndex();
+            float density = getResources().getDisplayMetrics().density;
+            for (int i = 0; i < event.getPointerCount(); i++) {
+                int kind;
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    kind = 3;
+                } else if (i != index) {
+                    kind = 1;
+                } else if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                    kind = 0;
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                    kind = 2;
+                } else {
+                    kind = 1;
+                }
+                int id = event.getPointerId(i);
+                if (trace && kind != 1) {
+                    android.util.Log.d("AhdCode", "touch " + kind + " id " + id + " at "
+                        + event.getX(i) + "," + event.getY(i) + " t=" + event.getEventTime());
+                }
+                Ahdmobile.touch(kind, id, event.getX(i) / density, event.getY(i) / density);
             }
             return super.onTouchEvent(event);
         }
@@ -585,33 +589,6 @@ public class MainActivity extends Activity {
             }
             return super.onKeyUp(keyCode, event);
         }
-
-        private boolean seen() {
-            return Ahdmobile.frames() - downAt >= 2;
-        }
-
-        private void releaseWhenSeen() {
-            if (heldUp == null) {
-                return;
-            }
-            if (seen() || SystemClock.uptimeMillis() - heldSince >= MAX_HOLD_MS) {
-                release();
-            } else {
-                handler.postDelayed(this::releaseWhenSeen, 8);
-            }
-        }
-
-        private void release() {
-            if (heldUp != null) {
-                if (trace) {
-                    android.util.Log.d("AhdCode", "touch lift released at frames " + Ahdmobile.frames());
-                }
-                MotionEvent up = heldUp;
-                heldUp = null;
-                super.onTouchEvent(up);
-                up.recycle();
-            }
-        }
     }
 
     @Override
@@ -623,7 +600,7 @@ public class MainActivity extends Activity {
             Ahdmobile.trace(true);
             ScreenView.trace = true;
         }
-        Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());
+        Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());` + call + `
         view = new ScreenView(this);
         FrameLayout root = new FrameLayout(this);
         root.addView(view, new FrameLayout.LayoutParams(
@@ -665,6 +642,54 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         Ahdmobile.back();
     }
+` + hook + `}
+`
 }
+
+// imeTestHook is test-only activity code: a broadcast receiver that acts as
+// an input method on the focused view, through the same InputConnection a
+// real keyboard uses (setComposingText, commitText, deleteSurroundingText,
+// finishComposingText). adb cannot type Unicode or compose text, so device
+// tests use it for Turkish letters, emoji and composition; the keyboard
+// itself is opened by tapping and checked separately. The receiver accepts
+// only senders holding android.permission.DUMP (adb's shell), and it is
+// compiled only into APKs built for tests.
+func imeTestHook(id string) string {
+	return `
+    private void startInputMethodTestHook() {
+        android.content.BroadcastReceiver receiver = new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context, android.content.Intent intent) {
+                View focused = getCurrentFocus();
+                String op = intent.getStringExtra("op");
+                String text = intent.getStringExtra("text");
+                if (focused == null || op == null) {
+                    android.util.Log.e("AhdCode", "ime test: nothing focused or no op");
+                    return;
+                }
+                android.view.inputmethod.InputConnection connection =
+                    focused.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+                if (connection == null) {
+                    android.util.Log.e("AhdCode", "ime test: the focused view takes no input");
+                    return;
+                }
+                boolean done;
+                switch (op) {
+                    case "compose": done = connection.setComposingText(text, 1); break;
+                    case "commit": done = connection.commitText(text, 1); break;
+                    case "delete": done = connection.deleteSurroundingText(Integer.parseInt(text), 0); break;
+                    case "finish": done = connection.finishComposingText(); break;
+                    default: done = false;
+                }
+                android.util.Log.d("AhdCode", "ime test " + op + " " + done + " on " + focused.getClass().getSimpleName());
+            }
+        };
+        android.content.IntentFilter filter = new android.content.IntentFilter("` + id + `.IME_TEST");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, "android.permission.DUMP", null, android.content.Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(receiver, filter, "android.permission.DUMP", null);
+        }
+    }
 `
 }

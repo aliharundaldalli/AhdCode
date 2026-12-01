@@ -89,9 +89,9 @@ func Back() { host.Back() }
 // Trace turns the window loop's trace on or off; it goes to the device log.
 func Trace(on bool) { host.SetTrace(on) }
 
-// Frames is how many frames the window loop has drawn; the activity uses it
-// to keep a quick tap down until the loop has seen it.
-func Frames() int64 { return host.Frames() }
+// Touch reports one touch event of the view, in order: kind 0 down, 1 move,
+// 2 up, 3 cancel, for finger id at (x, y) in device-independent pixels.
+func Touch(kind, id int, x, y float64) { host.Touch(kind, id, x, y) }
 `
 
 // NewMobileWorkspace compiles nothing itself: it links an already compiled

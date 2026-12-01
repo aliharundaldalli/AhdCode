@@ -74,6 +74,9 @@ type Options struct {
 	AppID       string
 	VersionCode int
 	VersionName string
+	// AndroidTestHooks builds the input method test receiver into the APK;
+	// only device tests set it.
+	AndroidTestHooks bool
 }
 
 // Result describes a finished application.

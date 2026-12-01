@@ -191,12 +191,29 @@ func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, o
 `
 
 // guiMobileDriver completes the in-process GUI on a phone, where every Window
-// is a screen and fills the display. Desktop builds exclude it.
+// is a screen and fills the display, and touches come from the activity's
+// event queue. Desktop builds exclude it.
 const guiMobileDriver = `//go:build android || ios
 
 package ahdgui
 
-func init() { fillScreen = true }
+import host "` + inProcessHostPath + `"
+
+// Touches come from the activity's event queue (see touchEvents).
+func init() {
+	fillScreen = true
+	touchEvents = host.NextTouch
+}
+`
+
+// graphicsMobileDriver gives a Canvas on a phone the same touch events.
+const graphicsMobileDriver = `//go:build android || ios
+
+package ahdgraphics
+
+import host "` + inProcessHostPath + `"
+
+func init() { touchEvents = host.NextTouch }
 `
 
 // helperPackage turns one archived helper (core plus window driver files)
@@ -271,7 +288,9 @@ func linkWindowing(program *backend.GeneratedProgram) (*backend.GeneratedProgram
 			return fail(err)
 		}
 		copyProgram.Files = append(copyProgram.Files, files...)
-		copyProgram.Files = append(copyProgram.Files, backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgraphics", "inprocess_driver.go"), Content: graphicsDriver})
+		copyProgram.Files = append(copyProgram.Files,
+			backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgraphics", "inprocess_driver.go"), Content: graphicsDriver},
+			backend.GeneratedFile{Name: path.Join("ahdinprocess", "ahdgraphics", "inprocess_mobile.go"), Content: graphicsMobileDriver})
 		hooks += "\tahdgraphicscore " + strconv.Quote(inProcessGraphicsPath) + "\n"
 		init += "\tahdGraphicsInProcess = ahdgraphicscore.Serve\n"
 	}

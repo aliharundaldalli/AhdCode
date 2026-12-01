@@ -23,6 +23,21 @@ const (
 	repeatEvery = 2
 )
 
+// platformIME connects a platform input method (a phone's on-screen
+// keyboard) to the focused text field. A desktop has none: newPlatformIME
+// stays nil and typing is read from the keyboard as before.
+type platformIME interface {
+	// update runs the input method for one tick and reports whether it
+	// handled this tick's text input, in which case keys are not read again.
+	update() (handled bool)
+	// editing reports whether a text field is being edited through it.
+	editing() bool
+	// restart ends the current session, after the caret moved under it.
+	restart()
+}
+
+var newPlatformIME func(w *window) platformIME
+
 // fillScreen makes every Window take the whole screen, whatever its size and
 // resizing mode: a phone's window driver sets it (a Window is a screen
 // there). Desktop drivers leave it false.
@@ -46,6 +61,7 @@ type window struct {
 	lastX     int
 	lastY     int
 	touch     touchPointer
+	ime       platformIME
 }
 
 func (w *window) Update() error {
@@ -87,6 +103,11 @@ func (w *window) Update() error {
 		return nil
 	}
 	w.pollMouse()
+	if w.ime != nil && w.ime.update() {
+		// The input method handled this tick's text input.
+		s.changed()
+		return nil
+	}
 	w.pollKeys()
 	// Every change the user made in this frame is reported once.
 	s.changed()
@@ -101,6 +122,10 @@ func (w *window) pollMouse() {
 		double := w.lastClick >= 0 && w.ticks-w.lastClick <= 15 && absInt(x-w.lastX) < 4 && absInt(y-w.lastY) < 4
 		w.lastClick, w.lastX, w.lastY = w.ticks, x, y
 		s.model.pressAt(x, y, double)
+		if w.ime != nil {
+			// A tap may move the caret or the focus: start a new session.
+			w.ime.restart()
+		}
 		s.reportSort()
 		s.menuActivated(s.model.takeMenu())
 	} else if pointer.pressed {
@@ -196,7 +221,7 @@ func (w *window) pollKeys() {
 			}
 		}
 		w.chars = ebiten.AppendInputChars(w.chars[:0])
-		if len(w.chars) > 0 {
+		if len(w.chars) > 0 && (w.ime == nil || !w.ime.editing()) {
 			m.insert(w.chars)
 		}
 	}
@@ -260,6 +285,9 @@ func (w *window) Draw(screen *ebiten.Image) {
 func runWindow(s *session) error {
 	m := s.model
 	w := &window{session: s, ready: make(chan struct{}), scale: 1, title: m.title, lastClick: -1}
+	if newPlatformIME != nil {
+		w.ime = newPlatformIME(w)
+	}
 	ebiten.SetWindowTitle(m.title)
 	ebiten.SetWindowSize(m.width, m.height)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)

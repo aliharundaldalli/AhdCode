@@ -111,7 +111,7 @@ func packageAndroid(options Options, result Result) Result {
 	staged := filepath.Join(work, "out.apk")
 	app := mobile.AndroidApp{
 		ID: appID, Label: options.Name, VersionCode: options.VersionCode, VersionName: options.VersionName,
-		Targets: targets, Icon: iconBytes,
+		Targets: targets, Icon: iconBytes, TestHooks: options.AndroidTestHooks,
 	}
 	if err := mobile.BuildAPK(tools, app, bind, mobile.ExecRunner, work, staged); err != nil {
 		return fail("%s", err.Error())

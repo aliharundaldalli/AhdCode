@@ -18,6 +18,7 @@ package host
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -214,6 +215,70 @@ func Lifecycle(kind string) {
 	}
 }
 
+// Touch events reach the window drivers through a queue, in order. A
+// phone's activity reports each one (Touch); the shown surface takes them
+// (NextTouch), in its own image coordinates.
+const maxTouchEvents = 1024
+
+var touches struct {
+	sync.Mutex
+	events []touchEvent
+	// outsideW and outsideH are the view's size and imageW and imageH the
+	// shown surface's image size, from the last Layout.
+	outsideW, outsideH float64
+	imageW, imageH     float64
+}
+
+type touchEvent struct {
+	kind, id int
+	x, y     float64 // view coordinates in device-independent pixels
+	at       time.Time
+}
+
+// Touch queues one touch event: kind 0 down, 1 move, 2 up, 3 cancel, for
+// the finger id at (x, y) in device-independent pixels of the view. When the
+// queue is full the oldest moves are dropped; downs and ups never are.
+func Touch(kind, id int, x, y float64) {
+	touches.Lock()
+	defer touches.Unlock()
+	if len(touches.events) >= maxTouchEvents {
+		kept := touches.events[:0]
+		for _, event := range touches.events {
+			if event.kind != 1 {
+				kept = append(kept, event)
+			}
+		}
+		touches.events = kept
+	}
+	touches.events = append(touches.events, touchEvent{kind: kind, id: id, x: x, y: y, at: time.Now()})
+	if kind != 1 {
+		tracef("touch event %d id %d at %.1f,%.1f (queued %d)", kind, id, x, y, len(touches.events))
+	}
+}
+
+// NextTouch takes the oldest touch event, in the shown surface's image
+// coordinates, as Ebitengine maps a view position to the screen: the image
+// is scaled to fit the view, keeping its proportions, and centered.
+func NextTouch() (kind, id int, x, y float64, ok bool) {
+	touches.Lock()
+	defer touches.Unlock()
+	if len(touches.events) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	event := touches.events[0]
+	touches.events = touches.events[1:]
+	x, y = event.x, event.y
+	if touches.imageW > 0 && touches.imageH > 0 && touches.outsideW > 0 && touches.outsideH > 0 {
+		scale := math.Min(touches.outsideW/touches.imageW, touches.outsideH/touches.imageH)
+		x = (x - (touches.outsideW-touches.imageW*scale)/2) / scale
+		y = (y - (touches.outsideH-touches.imageH*scale)/2) / scale
+	}
+	if event.kind != 1 {
+		tracef("touch event %d id %d taken after %v at %.1f,%.1f", event.kind, event.id, time.Since(event.at).Round(time.Millisecond), x, y)
+	}
+	return event.kind, event.id, x, y, true
+}
+
 // frames counts the frames the loop has drawn; see Frames.
 var frames atomic.Int64
 
@@ -313,8 +378,16 @@ func (loop) Layout(outsideWidth, outsideHeight int) (int, int) {
 	state.mu.Lock()
 	top := state.layout()
 	state.mu.Unlock()
-	if top == nil {
-		return max(outsideWidth, 1), max(outsideHeight, 1)
+	width, height := max(outsideWidth, 1), max(outsideHeight, 1)
+	if top != nil {
+		width, height = top.game.Layout(outsideWidth, outsideHeight)
 	}
-	return top.game.Layout(outsideWidth, outsideHeight)
+	touches.Lock()
+	if touches.outsideW != float64(outsideWidth) || touches.outsideH != float64(outsideHeight) {
+		tracef("layout %dx%d", outsideWidth, outsideHeight)
+	}
+	touches.outsideW, touches.outsideH = float64(outsideWidth), float64(outsideHeight)
+	touches.imageW, touches.imageH = float64(width), float64(height)
+	touches.Unlock()
+	return width, height
 }

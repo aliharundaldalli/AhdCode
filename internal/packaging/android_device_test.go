@@ -324,6 +324,112 @@ func (d *device) statusBarHeight() int {
 	return height
 }
 
+// center is the middle of a control found on the screen.
+func center(area image.Rectangle) image.Point {
+	return image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
+}
+
+// tapEnd taps the right end of a text field, so the caret goes after its text.
+func (d *device) tapEnd(name string, color [3]uint8) {
+	d.t.Helper()
+	var area image.Rectangle
+	var ok bool
+	for attempt := 0; attempt < 20 && !ok; attempt++ {
+		if area, ok = find(d.screenshot("before-"+name), color[0], color[1], color[2]); !ok {
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if !ok {
+		d.fail("no %s field on the screen", name)
+	}
+	d.shell("input", "tap", strconv.Itoa(area.Max.X-12), strconv.Itoa(center(area).Y))
+}
+
+// tapQuickly taps the points in one shell command, as fast as the device's
+// input tool can: each tap goes down and up within milliseconds.
+func (d *device) tapQuickly(points ...image.Point) {
+	d.t.Helper()
+	var commands []string
+	for _, point := range points {
+		commands = append(commands, fmt.Sprintf("input tap %d %d", point.X, point.Y))
+	}
+	d.shell(strings.Join(commands, "; "))
+}
+
+// traced waits for a window loop trace line containing want and returns it.
+func (d *device) traced(want string) string {
+	d.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		d.mu.Lock()
+		lines := append([]string(nil), d.all...)
+		d.mu.Unlock()
+		for _, line := range lines {
+			if strings.Contains(line, "GoLog") && strings.Contains(line, want) {
+				return line
+			}
+		}
+		if time.Now().After(deadline) {
+			d.fail("the window loop never traced %q", want)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+// layouts are the view sizes the window loop was laid out at, in order.
+func (d *device) layouts() []image.Point {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var sizes []image.Point
+	pattern := regexp.MustCompile(`host \S+ layout (\d+)x(\d+)`)
+	for _, line := range d.all {
+		if match := pattern.FindStringSubmatch(line); match != nil {
+			width, _ := strconv.Atoi(match[1])
+			height, _ := strconv.Atoi(match[2])
+			sizes = append(sizes, image.Pt(width, height))
+		}
+	}
+	return sizes
+}
+
+// keyboardShown reports whether the on-screen keyboard is showing, from the
+// window manager's insets.
+func (d *device) keyboardShown() bool {
+	d.t.Helper()
+	windows := d.shell("dumpsys", "window")
+	return regexp.MustCompile(`type=ime frame=\[[-\d]+,[-\d]+\]\[[-\d]+,[-\d]+\] visible=true`).MatchString(windows)
+}
+
+func (d *device) waitKeyboard(shown bool) {
+	d.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for d.keyboardShown() != shown {
+		if time.Now().After(deadline) {
+			d.fail("the on-screen keyboard is %v, want %v", !shown, shown)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	d.screenshot(fmt.Sprintf("keyboard-%v", shown))
+}
+
+// imeTest acts as the input method on the focused view (op compose, commit,
+// delete or finish), through the APK's test receiver.
+func (d *device) imeTest(op, text string) {
+	d.t.Helper()
+	quoted := "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+	d.shell("am broadcast -a " + d.app + ".IME_TEST --es op " + op + " --es text " + quoted)
+	d.traced("ime test " + op + " true")
+	d.mu.Lock()
+	// Count each answer once: later calls look for the next one.
+	for index, line := range d.all {
+		if strings.Contains(line, "ime test "+op+" true") {
+			d.all[index] = strings.Replace(line, "ime test", "ime done", 1)
+			break
+		}
+	}
+	d.mu.Unlock()
+}
+
 var (
 	cyan    = [3]uint8{0x00, 0xFF, 0xFF}
 	magenta = [3]uint8{0xFF, 0x00, 0xFF}
@@ -358,8 +464,24 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.shell("input", "text", "Ayse")
 	d.tap("save", magenta)
 	d.expect("save 1 name=Ayse")
-	d.tap("save", magenta)
+	save := d.tap("save", magenta)
 	d.expect("save 2 name=Ayse")
+
+	// Three taps in a row, each down and up within milliseconds: three clicks.
+	d.tapQuickly(center(save), center(save), center(save))
+	d.expectCount("save 5 name=Ayse", 1)
+	// A long press is one click, when the finger lifts.
+	began := time.Now()
+	d.shell("input", "swipe", strconv.Itoa(center(save).X), strconv.Itoa(center(save).Y),
+		strconv.Itoa(center(save).X), strconv.Itoa(center(save).Y), "1200")
+	d.expect("save 6 name=Ayse")
+	if held := time.Since(began); held < 1100*time.Millisecond {
+		t.Fatalf("the long press clicked after %v, before the finger lifted", held)
+	}
+	time.Sleep(time.Second)
+	if lines := strings.Join(d.logged(), "\n"); strings.Contains(lines, "save 7") {
+		t.Fatalf("a long press clicked twice:\n%s", lines)
+	}
 
 	d.key("KEYCODE_HOME")
 	d.expect("paused 1")
@@ -380,7 +502,7 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.screenshot("after-done")
 
 	d.key("KEYCODE_BACK")
-	d.expect("closed saves=2 pauses=2 resumes=2")
+	d.expect("closed saves=6 pauses=2 resumes=2")
 	d.expectExit()
 }
 
@@ -412,7 +534,7 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 		value, err := strconv.ParseFloat(text, 64)
 		return err == nil && value >= want-3 && value <= want+3
 	}
-	center := image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
+	center := center(area)
 	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
 	if match := d.expectMatch(`click 1 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 0) || !near(match[2], 0) {
 		t.Fatalf("a tap in the middle reported %s", match[0])
@@ -422,7 +544,124 @@ func TestAndroidDeviceCanvas(t *testing.T) {
 	if match := d.expectMatch(`click 2 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 50) || !near(match[2], 50) {
 		t.Fatalf("a tap up and to the right reported %s", match[0])
 	}
+	// Five taps in a row, as fast as the device can send them: five clicks.
+	middle := image.Pt(center.X, center.Y)
+	d.tapQuickly(middle, middle, middle, middle, middle)
+	d.expectMatch(`click 7 x=(-?[0-9.]+) y=(-?[0-9.]+)`)
+	// After the application went to the background and came back, taps
+	// still arrive, at the right place.
+	d.key("KEYCODE_HOME")
+	d.traced("lifecycle pause")
+	d.launch()
+	d.traced("lifecycle resume")
+	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
+	if match := d.expectMatch(`click 8 x=(-?[0-9.]+) y=(-?[0-9.]+)`); !near(match[1], 0) || !near(match[2], 0) {
+		t.Fatalf("a tap after coming back reported %s", match[0])
+	}
 	d.expect("canvas closed")
+	d.expectExit()
+}
+
+// The on-screen keyboard: tapping a TextInput opens it and the screen is laid
+// out again above it; typing, deleting, Turkish letters, emoji and composing
+// text reach the field; Back closes the keyboard without closing the screen;
+// the text survives rotation and a trip to the background.
+func TestAndroidDeviceKeyboard(t *testing.T) {
+	apk := buildTestAPK(t, "keyboard_app.ahd", "Keyboard Test", "dev.ahdcode.test.keyboard", deviceTargets())
+	d := newDevice(t, "dev.ahdcode.test.keyboard")
+	d.install(apk)
+	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
+	d.shell("settings", "put", "system", "user_rotation", "0")
+	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
+	d.startLog()
+	d.launch()
+	d.expect("started")
+
+	// Opening: a tap on the field shows the keyboard, and the window loop
+	// is laid out at a smaller height, above it.
+	before := d.layouts()
+	d.tap("input", cyan)
+	d.waitKeyboard(true)
+	time.Sleep(time.Second)
+	after := d.layouts()
+	if len(before) == 0 || len(after) <= len(before) || after[len(after)-1].Y >= before[len(before)-1].Y {
+		d.fail("the screen was not laid out above the keyboard: %v then %v", before, after)
+	}
+	t.Logf("layout %v with the keyboard closed, %v open", before[len(before)-1], after[len(after)-1])
+	if input, ok := find(d.screenshot("keyboard-open"), cyan[0], cyan[1], cyan[2]); !ok || input.Min.Y < d.statusBarHeight() {
+		d.fail("the field is hidden or under the status bar with the keyboard open: %v", input)
+	}
+
+	// Typing and deleting with key events through the keyboard's connection.
+	d.shell("input", "text", "Ayse")
+	d.key("KEYCODE_DEL")
+	d.tap("save", magenta)
+	d.expect("save 1 name=Ays")
+
+	// Unicode and composition through the input method connection.
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	d.imeTest("commit", "şe Çığ ğüİı")
+	d.imeTest("compose", "xy")
+	d.imeTest("commit", " 😀👍🏽") // replaces the composing "xy"
+	d.imeTest("delete", "2")    // the input method deletes the last two UTF-16 units: the skin tone
+	d.tap("save", magenta)
+	d.expect("save 2 name=Ayşe Çığ ğüİı 😀👍")
+
+	// Composing text in progress is kept when the focus moves.
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	d.imeTest("compose", "ö")
+	d.tap("save", magenta)
+	d.expect("save 3 name=Ayşe Çığ ğüİı 😀👍ö")
+
+	// Back closes the keyboard and not the screen.
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	d.key("KEYCODE_BACK")
+	d.waitKeyboard(false)
+	time.Sleep(time.Second)
+	if strings.Contains(strings.Join(d.logged(), "\n"), "closed name=") {
+		d.fail("Back with the keyboard open closed the screen")
+	}
+
+	// Rotation: the screen is laid out landscape, the text is kept, and
+	// taps still reach the controls.
+	d.shell("settings", "put", "system", "user_rotation", "1")
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		sizes := d.layouts()
+		if last := sizes[len(sizes)-1]; last.X > last.Y {
+			t.Logf("landscape layout %v", last)
+			break
+		}
+		if time.Now().After(deadline) {
+			d.fail("no landscape layout after rotating: %v", d.layouts())
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	d.tap("save", magenta)
+	d.expect("save 4 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.shell("settings", "put", "system", "user_rotation", "0")
+
+	// Background with the keyboard open: the pause handler sees the text,
+	// and it is still there after coming back.
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	d.key("KEYCODE_HOME")
+	d.expect("paused 1 name=Ayşe Çığ ğüİı 😀👍ö")
+	d.launch()
+	d.expect("resumed")
+	d.tap("save", magenta)
+	d.expect("save 5 name=Ayşe Çığ ğüİı 😀👍ö")
+
+	// Back with the keyboard closed closes the screen and ends the program.
+	if d.keyboardShown() {
+		d.key("KEYCODE_BACK")
+		d.waitKeyboard(false)
+	}
+	d.key("KEYCODE_BACK")
+	d.expect("closed name=Ayşe Çığ ğüİı 😀👍ö")
 	d.expectExit()
 }
 
