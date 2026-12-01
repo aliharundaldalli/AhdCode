@@ -464,6 +464,10 @@ func (d *device) tap(name string, color [3]uint8) image.Rectangle {
 func TestAndroidDeviceGUI(t *testing.T) {
 	apk := buildTestAPK(t, "gui_app.ahd", "GUI Test", "dev.ahdcode.test.gui", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.gui")
+	// This test types with hardware key events; the emulator reports a
+	// hardware keyboard, so the on-screen one stays hidden, as on a phone
+	// with a keyboard attached. (The keyboard test turns it on.)
+	d.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
 	d.install(apk)
 	d.startLog()
 	d.launch()
@@ -595,6 +599,9 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	// Show the on-screen keyboard even though the emulator reports a
 	// hardware keyboard, as a phone without one does.
 	d.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+	t.Cleanup(func() {
+		exec.Command(d.adb, "shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0").Run()
+	})
 	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
 	d.shell("settings", "put", "system", "user_rotation", "0")
 	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
@@ -707,13 +714,25 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.tap("save", magenta)
 	d.expect("save 5 name=Aysşe Çığ ğüİı 😀👍ö")
 
+	// Fast typing with the keyboard open: 26 key events about a millisecond
+	// apart, each committed separately, every commit starting a new input
+	// method session. Every character must arrive, in order (run
+	// 46681058889 lost one character typed while the keyboard was opening).
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	time.Sleep(time.Second)
+	d.shell("input", "text", "abcdefghijklmnopqrstuvwxyz")
+	time.Sleep(2 * time.Second)
+	d.tap("save", magenta)
+	d.expect("save 6 name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
+
 	// Back with the keyboard closed closes the screen and ends the program.
 	if d.keyboardShown() {
 		d.key("KEYCODE_BACK")
 		d.waitKeyboard(false)
 	}
 	d.key("KEYCODE_BACK")
-	d.expect("closed name=Aysşe Çığ ğüİı 😀👍ö")
+	d.expect("closed name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
 	d.expectExit()
 }
 
