@@ -145,7 +145,7 @@ func Doctor(env Environment) (checks []Check, androidReady bool) {
 	}
 
 	// The binding tool.
-	add("ebitenmobile", Info, "built from AhdCode's copy (Ebitengine v2.10.2); gomobile and its dependencies are fetched through the Go module proxy when an Android application is first packaged")
+	add("ebitenmobile", Info, "fetched at its pinned version (Ebitengine v2.10.2) through the Go module proxy when an Android application is first packaged")
 
 	// iOS.
 	if env.GOOS != "darwin" {

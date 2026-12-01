@@ -121,14 +121,3 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
-
-## Ebitengine binding tool (Android builds), modified
-
-`ahdcode package --target android-*` builds Android applications with a copy
-of Ebitengine's `cmd/ebitenmobile` (v2.10.2, Copyright The Ebitengine
-Authors, Apache License 2.0; the license text is in
-`internal/mobile/ebitenmobile/LICENSE`). AhdCode modified one file,
-`EbitenView.java`, which becomes part of each Android application: in
-`startTextInput`, a stale seed of the text input buffer is skipped and a seed
-equal to the buffer does not replace it. The changes are described in
-`internal/mobile/ebitenmobile/README.md` and marked in the source.
