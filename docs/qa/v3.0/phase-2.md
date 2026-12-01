@@ -3,13 +3,16 @@
 Date: 2026-12-01. Branch `feature/v3.0-mobile`. Guide: [Mobile](../../MOBILE.md).
 Earlier phases: [Phase 1 review](phase-1-review.md).
 
-**Result.** `ahdcode package app.ahd --target android-arm64` builds a signed
-APK from an AhdCode GUI or Graphics program. On an Android 15 x86_64
-emulator in CI, a GUI program, a Canvas program and a SQLite program run end
-to end, driven only from outside (taps found by color in screenshots, key
-events, Home, Back, killing the process). The ARM64 library is built and
-inspected but has not run on an ARM64 device. Mobile support is **not**
-complete: see §7.
+**Result (updated after the stabilization round, §9).** `ahdcode package
+app.ahd --target android-arm64` builds a signed APK from an AhdCode GUI or
+Graphics program. On an Android 15 x86_64 emulator in CI, GUI, Canvas,
+SQLite and on-screen-keyboard programs run end to end, driven only from
+outside. Touch input is lossless (event queue). The on-screen keyboard opens,
+lays the screen out above it, and accepts typing, deletion, Turkish letters,
+emoji, composition, rotation and a trip to the background. **Phase 2 is not
+closed:** defect D7 (letters lost or reordered when keys arrive milliseconds
+apart) is open and keeps the Android job red, and nothing has run on ARM64
+hardware (no access; see §9.4).
 
 ## 1. License decision and toolchain
 
@@ -128,3 +131,140 @@ changes and again after D6:
 
 No ARM64 execution, no physical phone, no Android version other than 15, no
 on-screen keyboard, no iOS.
+
+## 9. Stabilization round (2026-12-01)
+
+Requested: the on-screen keyboard, the root cause of the lost Canvas tap
+(R1), ARM64 execution, and a full regression. Commits `fabc434` to
+`6f9d47c`.
+
+### 9.1 Touch: root cause of R1 and the lossless queue
+
+The chain was traced with timestamps in each layer (activity `touch` log,
+host `touch event ... queued` and `... taken after`, program output):
+
+- Ebitengine reads input **once per tick** (`readInputStateForTick`,
+  internal/ui/context.go), and a frame can run **no tick** (it still draws).
+  A press and release that both fall between two ticks are never seen.
+- Both earlier fixes held the release on the Java side until the Go side had
+  advanced (two updates, then two drawn frames). Neither can know whether a
+  tick sampled the press: a frame already under way, or a frame without a
+  tick, satisfies the count. In run 46559548461 the second Canvas tap left no
+  host trace at all: it was present only between two samples. That is R1.
+- Fix (`fabc434`): the activity reports every touch event, in order, to a
+  queue in the window host (`host.Touch`, mapped to the shown image the way
+  Ebitengine maps positions; `host.NextTouch`); a phone's window drivers take
+  at most one press or release per tick. Nothing is held back or delayed, so
+  a long press lasts exactly as long as the finger is down and a Button
+  clicks when it lifts. Desktops have no queue and read the mouse as before.
+- Evidence: unit tests (a tap shorter than a tick, a long press, queued
+  taps, a second finger, cancel; mapping and overflow in the host); on the
+  emulator the Canvas test (two taps, five taps in one command, a tap after
+  coming back from the background) passed 3/3 in runs 46659437279,
+  46668377534, 46672856053, 46677136120 and 46681058889, and the GUI test
+  (three quick taps, a 1.2 s long press counted once, after release) 3/3
+  in runs 46668377534 onwards. Every touch the view received was queued and
+  taken within 1–97 ms. One Canvas failure (run 46663884826) was a tap sent
+  during the launcher's transition back: the activity never received it;
+  the test now waits for the Canvas to be steadily on screen, as a person
+  would.
+
+### 9.2 The on-screen keyboard
+
+- Implementation: `cmd/ahdgui/ime.go` (engine-free model side: session
+  text, commits typed or replacing the text around the caret, composing text
+  drawn underlined at the caret and never stored, closing the keyboard
+  takes the focus) and `cmd/ahdgui/ime_mobile.go` (phone builds only:
+  Ebitengine's `exp/textinput` Composer). The TextInput, PasswordInput and
+  TextArea API is unchanged; a password's text is never given to the input
+  method. Desktop builds do not compile the phone file.
+- Unit tests (`TestIME*`, 5): Turkish letters, emoji with skin tone, control
+  characters dropped, replacement (Backspace, correction), a program change
+  under a session, composition shown not stored, limits, keyboard closed.
+- Emulator (`TestAndroidDeviceKeyboard`, run 46681058889, 2 of 3 and run
+  46687976364/46693981461 up to the fast-typing step): the keyboard opens
+  on a tap (`mInputShown=true`), the screen is laid out above it (411×761 to
+  411×466 points), key events type and delete, Turkish letters and emoji are
+  committed, composing text is replaced by a commit and kept when the focus
+  moves, two UTF-16 units deleted remove an emoji's skin tone, Back closes
+  only the keyboard, the text survives rotation (landscape 817×331) and the
+  background with the keyboard open, and Back then ends the program.
+- How the test types Unicode and composes: adb cannot, so device-test APKs
+  (never release APKs; `TestAndroidAPKContents` checks) carry a receiver
+  that acts on the focused view's `InputConnection`, reachable only with
+  `android.permission.DUMP` (adb shell). For those steps the system keyboard
+  is disabled: it re-marks the word at the caret as composing after every
+  change, concurrently with the test (run 46672856053). Real keyboards' own
+  behavior is in the phone procedure's manual checks.
+
+### 9.3 Defect D7 (MAJOR, open): letters lost when keys arrive milliseconds apart
+
+- Symptom: typing 26 letters in one `adb shell input text` command lost one
+  to three letters, or put one out of order, in most repetitions (runs
+  46687976364, 46693981461, 46699323956). The same in the GUI test when
+  'Ayse' was typed in one command (run 46699323956: 'Ay').
+- Cause, from the trace: Ebitengine v2.10.x (unchanged up to v2.10.6) ends
+  the input method session at each commit, starts the next, and reseeds its
+  hidden EditText for each session asynchronously on the UI thread. When
+  several commits are handled in one tick, a seed computed before later
+  letters were known is applied after the keyboard had typed them into the
+  buffer; the next report is then diffed against a newer baseline and read as
+  their deletion: `commit 0 bytes, replaced before true, kept 2+0 bytes of
+  4+0; field now 2 runes`. No call on an inactive input connection was
+  logged.
+- Tried and reverted: a copy of Ebitengine's binding tool whose EbitenView
+  applies only the newest pending seed and skips seeds equal to the buffer
+  (`4714c5c`, reverted in `94760c2`). It did not fix the loss (the stale seed
+  is often the newest one requested at that moment) and showed a new symptom
+  (a letter out of order), so it is not shipped.
+- Scope: keys a few milliseconds apart: a hardware keyboard's auto-repeat,
+  a barcode scanner acting as a keyboard, injected input. Typing at a
+  person's speed (keys about 150 ms apart) passes; taps on the on-screen
+  keyboard were not measured separately.
+- Next: report it to Ebitengine with the trace; a fix belongs in how the
+  platform buffer is reseeded (only when the program changed the text, not
+  after every commit). The keyboard test keeps its strict 26-letter check, so
+  the Android job stays red until D7 is fixed.
+
+### 9.4 ARM64 execution: no access
+
+| Where | Finding | Evidence |
+| --- | --- | --- |
+| This environment | x86-64, no `/dev/kvm`, no attached computer or phone | `list_computer_folders`: none |
+| GitHub `ubuntu-24.04-arm` | `aarch64`, no `/dev/kvm`; Google publishes no emulator for Linux ARM64 hosts | Linux ARM64 KVM probe, runs 46659813667 onwards |
+| GitHub `macos-15` | "Apple M1 (Virtual)", no `kern.hv_support`; the arm64-v8a emulator fails with `HVF error: HV_UNSUPPORTED` | run 46659813667; the job now records the probe and skips the emulator |
+
+The ARM64 library is built and checked by `TestAndroidAPKContents` (AArch64
+ELF, Android system libraries only, 16 KiB alignment). No ARM64 code has been
+executed. [android-device-procedure.md](android-device-procedure.md) runs
+the same device tests on a phone (`AHDCODE_TEST_ANDROID_TARGETS=android-arm64`)
+and lists the manual checks.
+
+### 9.5 Other findings in this round
+
+| ID | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| D8 | MINOR | The in-process GUI archive drifted from `host.go` after a later edit (caught locally by `TestGUIArchiveMatchesTheHelpers`) | `5b56038` |
+| D9 | MINOR | `touch.go` (imports Ebitengine) was listed as a core file | moved to the window driver lists; `TestGUIArchiveCoresAreEngineFree` added |
+| T1 | — | Device-test robustness: a tap read from a frame drawn while the keyboard was closing; a keyboard hidden because the emulator reports a hardware keyboard; tests leaving a setting changed; a trace line reused | stable positions; `show_ime_with_hard_keyboard` set and restored as found; `forget()` |
+| F1 | unexplained, once | Linux ARM64 acceptance: `TestPrivateAvatarAuthorizationNative`'s restarted HTTP program did not answer within 5 s (run 46663884826); 15 local runs, 15 under CPU load and 60 timed starts (max 47 ms) did not reproduce it; the next runs passed | none; watched |
+| F2 | unexplained, once | Xvfb: the helper-mode form lost typed text once (run 46684764949; Tab keys around it arrived); passed in every other run | typing now logs the focused window and xdotool's time |
+
+### 9.6 Regression
+
+Local (Linux x86-64, Go 1.26.4):
+
+| Suite | Result |
+| --- | --- |
+| All packages except `internal/build`, `-shuffle=on` (Web, PWA, HTTP, SQLite, LSP, packaging, mobile, CLI) | ok |
+| `ahdruntime`, `evaluator`, `sqliteengine` with `-race` | ok |
+| Nested helper modules, `-race -shuffle=on` | ok |
+| `internal/build` GUI, task, lifecycle, nested wait (`dc83dd8`), dialogs, in-process matrix, real windows under Xvfb | ok (338 s, 371 s) |
+
+CI on `6f9d47c`: run 46704420562 (result recorded in the next commit).
+
+### 9.7 Readiness for Phase 3
+
+Not yet. Phase 3 (release signing, App Bundles, iOS) can start in
+parallel, but Phase 2 should not be declared closed while D7 is open and
+before the device tests have run once on an ARM64 phone with the procedure.

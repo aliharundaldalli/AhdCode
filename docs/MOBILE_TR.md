@@ -88,7 +88,11 @@ Dil değişmez. Aynı program masaüstü ve Android için derlenir.
   imleçte altı çizili gösterilir) alana ulaşır; odak değişince klavyenin
   birleştirmekte olduğu metin korunur. Klavyeyi kapatmak (Geri) alanın
   odağını alır, ekranı kapatmaz. Donanım klavyesi de yazar. TextArea,
-  birleştirilen metni commit edilene kadar göstermez.
+  birleştirilen metni commit edilene kadar göstermez. **Bilinen hata D7:**
+  birkaç milisaniye arayla gelen tuşlar (basılı tutulan bir donanım tuşu,
+  klavye gibi çalışan bir barkod okuyucu) bir harfi kaybedebilir ya da yerini
+  değiştirebilir; insan hızında yazma etkilenmez. Bkz.
+  [QA raporu](qa/v3.0/phase-2.md#93-defect-d7-major-open-letters-lost-when-keys-arrive-milliseconds-apart).
 - **Duraklatma ve devam.** `GUI.onPause` ve `GUI.onResume`, uygulama arka
   plana gidip geri geldiğinde çalışır (bkz.
   [GUI](GUI_TR.md)). Duraklatma işleyicisinde kaydedin ya da commit edin:

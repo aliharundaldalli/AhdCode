@@ -90,7 +90,10 @@ for Android.
   still composing is kept when the focus moves. Closing the keyboard (Back)
   takes the focus from the field and does not close the screen. A hardware
   keyboard types as well. A TextArea does not show composing text until it is
-  committed.
+  committed. **Known defect D7:** keys arriving a few milliseconds apart (a
+  held-down hardware key, a barcode scanner acting as a keyboard) can lose
+  a letter or put one out of order; typing at a person's speed is not
+  affected. See the [QA report](qa/v3.0/phase-2.md#93-defect-d7-major-open-letters-lost-when-keys-arrive-milliseconds-apart).
 - **Pause and resume.** `GUI.onPause` and `GUI.onResume` run when the
   application goes to the background and comes back (see
   [GUI](GUI.md#application-pause-and-resume)). Save or commit in the pause
