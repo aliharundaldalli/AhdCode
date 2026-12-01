@@ -530,10 +530,10 @@ public class MainActivity extends Activity {
     private EbitenView view;
 
     // ScreenView keeps a quick tap visible to the program. The window loop
-    // reads whether a finger is down once per frame; a tap that is lifted
-    // before the loop has updated with it down would be lost, so the lift is
-    // held back until the loop has updated twice since the finger went down
-    // (about two frames), or at most half a second.
+    // reads whether a finger is down once at the start of each frame; a tap
+    // lifted before a frame has started with it down would be lost, so the
+    // lift is held back until two frames have been drawn since the finger
+    // went down, or at most half a second.
     static final class ScreenView extends EbitenView {
         private static final long MAX_HOLD_MS = 500;
         private final Handler handler = new Handler(Looper.getMainLooper());
@@ -550,7 +550,7 @@ public class MainActivity extends Activity {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
                 release();
-                downAt = Ahdmobile.updates();
+                downAt = Ahdmobile.frames();
             } else if (action == MotionEvent.ACTION_UP && !seen()) {
                 release();
                 heldUp = MotionEvent.obtain(event);
@@ -580,7 +580,7 @@ public class MainActivity extends Activity {
         }
 
         private boolean seen() {
-            return Ahdmobile.updates() - downAt >= 2;
+            return Ahdmobile.frames() - downAt >= 2;
         }
 
         private void releaseWhenSeen() {

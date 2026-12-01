@@ -40,6 +40,8 @@ func newDevice(t *testing.T, app string) *device {
 	if state := strings.TrimSpace(d.run("get-state")); state != "device" {
 		t.Fatalf("adb get-state: %q", state)
 	}
+	// A large log buffer keeps the program's lines for the whole test.
+	d.run("logcat", "-G", "16M")
 	return d
 }
 
@@ -102,6 +104,7 @@ func (d *device) expect(want string) {
 		lines := d.logged()
 		for _, line := range lines {
 			if line == want {
+				d.t.Logf("program wrote %q", want)
 				return
 			}
 		}
@@ -145,6 +148,7 @@ func (d *device) expectMatch(pattern string) []string {
 		lines := d.logged()
 		for _, line := range lines {
 			if match := compiled.FindStringSubmatch(line); match != nil {
+				d.t.Logf("program wrote %q", line)
 				return match
 			}
 		}

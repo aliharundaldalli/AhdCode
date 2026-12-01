@@ -86,9 +86,9 @@ func OnResume() { host.Lifecycle("resume") }
 // Back reports the system back gesture: it closes the top screen.
 func Back() { host.Back() }
 
-// Updates is how many times the window loop has updated; the activity uses
-// it to keep a quick tap down until the loop has seen it.
-func Updates() int64 { return host.Updates() }
+// Frames is how many frames the window loop has drawn; the activity uses it
+// to keep a quick tap down until the loop has seen it.
+func Frames() int64 { return host.Frames() }
 `
 
 // NewMobileWorkspace compiles nothing itself: it links an already compiled

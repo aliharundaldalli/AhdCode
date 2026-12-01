@@ -54,7 +54,7 @@ func TestManifestEscapesTheLabelAndAsksForNothing(t *testing.T) {
 // lifecycle and back gesture, and keeps the view in the safe area.
 func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
 	source := mainActivity("dev.ahdcode.app.x")
-	order := []string{"class ScreenView extends EbitenView", "keyCode == android.view.KeyEvent.KEYCODE_BACK", "Ahdmobile.updates() - downAt >= 2", "MAX_HOLD_MS",
+	order := []string{"class ScreenView extends EbitenView", "keyCode == android.view.KeyEvent.KEYCODE_BACK", "Ahdmobile.frames() - downAt >= 2", "MAX_HOLD_MS",
 		"Ahdmobile.start(getFilesDir()", "new ScreenView(this)", "setOnApplyWindowInsetsListener",
 		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
 		"Ahdmobile.onPause();", "view.suspendGame();", "view.resumeGame();", "Ahdmobile.onResume();", "Ahdmobile.back();"}

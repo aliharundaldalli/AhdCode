@@ -64,7 +64,7 @@ window.wait()
 		}
 	}
 	entrySource, _ := os.ReadFile(filepath.Join(root, MobileEntryPackage, "ahdmobile.go"))
-	for _, want := range []string{"func OnPause() { host.Lifecycle(\"pause\") }", "func OnResume() { host.Lifecycle(\"resume\") }", "func Back() { host.Back() }", "os.Chdir(files)", "os.Setenv(\"TMPDIR\", cache)"} {
+	for _, want := range []string{"func OnPause() { host.Lifecycle(\"pause\") }", "func OnResume() { host.Lifecycle(\"resume\") }", "func Back() { host.Back() }", "func Frames() int64 { return host.Frames() }", "os.Chdir(files)", "os.Setenv(\"TMPDIR\", cache)"} {
 		if !strings.Contains(string(entrySource), want) {
 			t.Errorf("ahdmobile lacks %q", want)
 		}
