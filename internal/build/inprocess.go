@@ -199,10 +199,12 @@ package ahdgui
 
 import host "` + inProcessHostPath + `"
 
-// Touches come from the activity's event queue (see touchEvents).
+// Touches come from the activity's event queue (see touchEvents); the
+// keyboard's sessions go to the window loop's trace.
 func init() {
 	fillScreen = true
 	touchEvents = host.NextTouch
+	imeTrace = host.Tracef
 }
 `
 

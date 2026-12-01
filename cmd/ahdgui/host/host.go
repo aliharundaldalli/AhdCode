@@ -153,6 +153,9 @@ func init() { trace.Store(os.Getenv("AHDCODE_HOST_TRACE") == "1") }
 // it was started for a test.
 func SetTrace(on bool) { trace.Store(on) }
 
+// Tracef writes to the same trace, for the window drivers.
+func Tracef(format string, arguments ...any) { tracef(format, arguments...) }
+
 func tracef(format string, arguments ...any) {
 	if trace.Load() {
 		fmt.Fprintf(os.Stderr, "host %s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, arguments...)...)

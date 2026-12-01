@@ -272,22 +272,33 @@ func find(picture image.Image, r, g, b uint8) (image.Rectangle, bool) {
 	return found, count > 50
 }
 
+// stableArea finds the control drawn in a color once it is drawn at the
+// same place in two screenshots in a row: while the keyboard opens or
+// closes, the screen is laid out again and a frame can show the old image
+// scaled to the new size.
+func (d *device) stableArea(name string, r, g, b uint8) image.Rectangle {
+	d.t.Helper()
+	var previous image.Rectangle
+	for attempt := 0; attempt < 30; attempt++ {
+		area, found := find(d.screenshot("before-"+name), r, g, b)
+		if found && area == previous {
+			return area
+		}
+		if found {
+			previous = area
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	d.fail("no %s control (#%02X%02X%02X) is steadily on the screen", name, r, g, b)
+	return image.Rectangle{}
+}
+
 // tapColor taps the middle of the control drawn in that color.
 func (d *device) tapColor(name string, r, g, b uint8) image.Rectangle {
 	d.t.Helper()
-	var area image.Rectangle
-	var ok bool
-	for attempt := 0; attempt < 20; attempt++ {
-		if area, ok = find(d.screenshot("before-"+name), r, g, b); ok {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if !ok {
-		d.t.Fatalf("no %s control (#%02X%02X%02X) is on the screen", name, r, g, b)
-	}
-	center := image.Pt((area.Min.X+area.Max.X)/2, (area.Min.Y+area.Max.Y)/2)
-	d.shell("input", "tap", strconv.Itoa(center.X), strconv.Itoa(center.Y))
+	area := d.stableArea(name, r, g, b)
+	point := center(area)
+	d.shell("input", "tap", strconv.Itoa(point.X), strconv.Itoa(point.Y))
 	return area
 }
 
@@ -332,16 +343,7 @@ func center(area image.Rectangle) image.Point {
 // tapEnd taps the right end of a text field, so the caret goes after its text.
 func (d *device) tapEnd(name string, color [3]uint8) {
 	d.t.Helper()
-	var area image.Rectangle
-	var ok bool
-	for attempt := 0; attempt < 20 && !ok; attempt++ {
-		if area, ok = find(d.screenshot("before-"+name), color[0], color[1], color[2]); !ok {
-			time.Sleep(500 * time.Millisecond)
-		}
-	}
-	if !ok {
-		d.fail("no %s field on the screen", name)
-	}
+	area := d.stableArea(name, color[0], color[1], color[2])
 	d.shell("input", "tap", strconv.Itoa(area.Max.X-12), strconv.Itoa(center(area).Y))
 }
 
@@ -405,7 +407,14 @@ func (d *device) waitKeyboard(shown bool) {
 	deadline := time.Now().Add(20 * time.Second)
 	for d.keyboardShown() != shown {
 		if time.Now().After(deadline) {
-			d.fail("the on-screen keyboard is %v, want %v", !shown, shown)
+			methods, _ := exec.Command(d.adb, "shell", "dumpsys", "input_method").CombinedOutput()
+			var facts []string
+			for _, line := range strings.Split(string(methods), "\n") {
+				if regexp.MustCompile(`(?i)inputshown|showrequested|inputviewshown|hardkeyboard|mCurClient|mCurFocusedWindow`).MatchString(line) {
+					facts = append(facts, strings.TrimSpace(line))
+				}
+			}
+			d.fail("the on-screen keyboard is %v, want %v\ninput method state:\n%s", !shown, shown, strings.Join(facts, "\n"))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -570,6 +579,9 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	apk := buildTestAPK(t, "keyboard_app.ahd", "Keyboard Test", "dev.ahdcode.test.keyboard", deviceTargets())
 	d := newDevice(t, "dev.ahdcode.test.keyboard")
 	d.install(apk)
+	// Show the on-screen keyboard even though the emulator reports a
+	// hardware keyboard, as a phone without one does.
+	d.shell("settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
 	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
 	d.shell("settings", "put", "system", "user_rotation", "0")
 	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })

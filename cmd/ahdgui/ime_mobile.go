@@ -17,6 +17,16 @@ import (
 // caret; commits are typed or replace the text around the caret (ime.go).
 func init() { newPlatformIME = newMobileIME }
 
+// imeTrace, when set (the in-process driver points it at the window loop's
+// trace), records sessions, compositions and commits for device tests.
+var imeTrace func(format string, arguments ...any)
+
+func traceIME(format string, arguments ...any) {
+	if imeTrace != nil {
+		imeTrace("ime "+format, arguments...)
+	}
+}
+
 type mobileIME struct {
 	w        *window
 	composer textinput.Composer
@@ -34,6 +44,7 @@ func newMobileIME(w *window) platformIME {
 			return nil
 		}
 		i.session = session
+		traceIME("session for field %d (%d runes before the caret)", session.id, len([]rune(session.before)))
 		scale := w.scale
 		if scale <= 0 {
 			scale = 1
@@ -47,14 +58,17 @@ func newMobileIME(w *window) platformIME {
 		}
 	}
 	i.composer.OnComposition = func(c *textinput.Composition) {
+		traceIME("composition %d bytes", len(c.Text()))
 		m.imeComposition(i.session.id, c.Text())
 	}
 	i.composer.OnCommit = func(c *textinput.Commit) {
 		before, after := c.IsSurroundingTextReplaced()
 		prefix, suffix := c.SurroundingText()
+		traceIME("commit %d bytes, replaced %v", len(c.Text()), before || after)
 		m.imeCommit(i.session, c.Text(), before || after, prefix, suffix)
 	}
 	i.composer.OnEndByUser = func() {
+		traceIME("keyboard closed by the user")
 		m.imeEnded(i.session.id)
 		i.focus = 0
 	}
@@ -67,6 +81,7 @@ func (i *mobileIME) update() bool {
 	}
 	focus := i.w.session.model.focusedEditable()
 	if focus != i.focus {
+		traceIME("focus %d -> %d", i.focus, focus)
 		if i.focus != 0 {
 			// Keep what was being composed, as a desktop field keeps what
 			// was typed when the focus moves.
@@ -82,6 +97,7 @@ func (i *mobileIME) update() bool {
 		// The platform refused text input; typing from a hardware keyboard
 		// still works through the key events.
 		fmt.Fprintln(os.Stderr, "ahdgui: the on-screen keyboard is not available:", err)
+		traceIME("failed: %v", err)
 		i.failed = true
 		return false
 	}
