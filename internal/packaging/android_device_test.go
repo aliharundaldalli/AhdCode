@@ -59,7 +59,10 @@ func (d *device) startLog() {
 	d.t.Helper()
 	d.stopLog()
 	d.run("logcat", "-c")
+	// IInputConnectionWrapper and RemoteInputConnectionImpl report input
+	// method calls made on a connection that is no longer active.
 	command := exec.Command(d.adb, "logcat", "-v", "brief", "GoLog:I", "AhdCode:D", "AndroidRuntime:E", "DEBUG:*",
+		"IInputConnectionWrapper:*", "RemoteInputConnectionImpl:*", "InputMethodManager:*", "LatinIME:*",
 		"ActivityManager:I", "ActivityTaskManager:I", "*:S")
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -732,16 +735,26 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.tap("save", magenta)
 	d.expect("save 5 name=Aysşe Çığ ğüİı 😀👍ö")
 
-	// Fast typing with the keyboard open: 26 key events about a millisecond
-	// apart, each committed separately, every commit starting a new input
-	// method session. Every character must arrive, in order (run
-	// 46681058889 lost one character typed while the keyboard was opening).
+	// Typing with the keyboard open: 26 letters, each committed separately,
+	// every commit starting a new input method session. Every character
+	// must arrive, in order. In run 46687976364 one or two of 26 were lost,
+	// with the commits about 220 ms apart, a person's typing speed.
 	d.tapEnd("input", cyan)
 	d.waitKeyboard(true)
 	time.Sleep(time.Second)
+	d.forget()
 	d.shell("input", "text", "abcdefghijklmnopqrstuvwxyz")
 	time.Sleep(2 * time.Second)
 	d.tap("save", magenta)
+	d.mu.Lock()
+	var inactive []string
+	for _, line := range d.all {
+		if !strings.HasPrefix(line, "(seen) ") && strings.Contains(strings.ToLower(line), "inactive inputconnection") {
+			inactive = append(inactive, line)
+		}
+	}
+	d.mu.Unlock()
+	t.Logf("calls on an inactive input connection while typing: %d\n%s", len(inactive), strings.Join(inactive, "\n"))
 	d.expect("save 6 name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
 
 	// Back with the keyboard closed closes the screen and ends the program.
