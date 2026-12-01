@@ -359,19 +359,21 @@ func (d *device) tapQuickly(points ...image.Point) {
 }
 
 // traced waits for a log line from the application (the window loop's
-// trace, tag GoLog, or the activity's, tag AhdCode) containing want.
+// trace, tag GoLog, or the activity's, tag AhdCode) containing want, and
+// consumes it: the next call for the same text waits for the next line.
 func (d *device) traced(want string) string {
 	d.t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		d.mu.Lock()
-		lines := append([]string(nil), d.all...)
-		d.mu.Unlock()
-		for _, line := range lines {
+		for index, line := range d.all {
 			if (strings.Contains(line, "GoLog") || strings.Contains(line, "AhdCode")) && strings.Contains(line, want) {
+				d.all[index] = "(seen) " + line
+				d.mu.Unlock()
 				return line
 			}
 		}
+		d.mu.Unlock()
 		if time.Now().After(deadline) {
 			d.fail("the window loop never traced %q", want)
 		}
@@ -428,15 +430,6 @@ func (d *device) imeTest(op, text string) {
 	quoted := "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 	d.shell("am broadcast -a " + d.app + ".IME_TEST --es op " + op + " --es text " + quoted)
 	d.traced("ime test " + op + " true")
-	d.mu.Lock()
-	// Count each answer once: later calls look for the next one.
-	for index, line := range d.all {
-		if strings.Contains(line, "ime test "+op+" true") {
-			d.all[index] = strings.Replace(line, "ime test", "ime done", 1)
-			break
-		}
-	}
-	d.mu.Unlock()
 }
 
 var (
@@ -617,29 +610,46 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.tap("save", magenta)
 	d.expect("save 1 name=Ays")
 
-	// Unicode and composition through the input method connection.
+	// Unicode and composition through the input method connection, with the
+	// system keyboard disabled so that the test is the only input method:
+	// the system keyboard re-marks the word at the caret as composing after
+	// every change (to offer suggestions), concurrently with the test, which
+	// made run 46672856053 compose over that word.
+	keyboards := strings.Fields(d.shell("ime", "list", "-s"))
+	for _, keyboard := range keyboards {
+		d.shell("ime", "disable", keyboard)
+	}
+	t.Cleanup(func() {
+		for _, keyboard := range keyboards {
+			exec.Command(d.adb, "shell", "ime", "enable", keyboard).Run()
+		}
+		if len(keyboards) > 0 {
+			exec.Command(d.adb, "shell", "ime", "set", keyboards[0]).Run()
+		}
+	})
 	d.tapEnd("input", cyan)
-	d.waitKeyboard(true)
-	// The system keyboard marks the word at the caret as composing (to offer
-	// suggestions), and a commit replaces composing text, as choosing a
-	// suggestion does. A keyboard finishes the word before typing on, and so
-	// does the test.
-	d.imeTest("finish", "")
+	d.traced("ime session for field")
 	d.imeTest("commit", "şe Çığ ğüİı")
-	d.imeTest("finish", "")
 	d.imeTest("compose", "xy")
+	d.traced("ime composition 2 bytes")
 	d.imeTest("commit", " 😀👍🏽") // replaces the composing "xy"
-	d.imeTest("delete", "2")    // the input method deletes the last two UTF-16 units: the skin tone
+	d.imeTest("delete", "2")    // deletes the last two UTF-16 units: the skin tone
 	d.tap("save", magenta)
 	d.expect("save 2 name=Ayşe Çığ ğüİı 😀👍")
 
 	// Composing text in progress is kept when the focus moves.
 	d.tapEnd("input", cyan)
-	d.waitKeyboard(true)
-	d.imeTest("finish", "")
 	d.imeTest("compose", "ö")
+	d.traced("ime composition 2 bytes")
 	d.tap("save", magenta)
 	d.expect("save 3 name=Ayşe Çığ ğüİı 😀👍ö")
+
+	for _, keyboard := range keyboards {
+		d.shell("ime", "enable", keyboard)
+	}
+	if len(keyboards) > 0 {
+		d.shell("ime", "set", keyboards[0])
+	}
 
 	// Back closes the keyboard and not the screen.
 	d.tapEnd("input", cyan)
