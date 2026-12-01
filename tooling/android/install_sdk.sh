@@ -7,8 +7,10 @@
 #
 #   tooling/android/install_sdk.sh <sdk-folder> [--emulator]
 #
-# --emulator also installs the emulator and an x86_64 system image (same
-# license). The script stops if any other license would be needed.
+# --emulator also installs the emulator and a system image for this
+# computer's processor (x86_64 on Intel and AMD, arm64-v8a on Apple silicon),
+# under the same license. Linux x86-64 and macOS are supported. The script
+# stops if any other license would be needed.
 set -euo pipefail
 
 SDK=${1:?usage: install_sdk.sh <sdk-folder> [--emulator]}
@@ -16,21 +18,33 @@ SDK=${1:?usage: install_sdk.sh <sdk-folder> [--emulator]}
 mkdir -p "$SDK"
 SDK=$(cd "$SDK" && pwd -P)
 EMULATOR=${2:-}
-TOOLS_ZIP=commandlinetools-linux-16111833_latest.zip
-TOOLS_SHA1=e025545c62a8e64c7559119566a569fb1dec5f60
+IMAGE_ABI=x86_64
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)
+    TOOLS_ZIP=commandlinetools-linux-16111833_latest.zip
+    TOOLS_SHA1=e025545c62a8e64c7559119566a569fb1dec5f60 ;;
+  Darwin-arm64)
+    TOOLS_ZIP=commandlinetools-mac_arm64-16111833_latest.zip
+    TOOLS_SHA1=ad03dc49bfacfd52c110b14104ea548b8a07e830
+    IMAGE_ABI=arm64-v8a ;;
+  Darwin-x86_64)
+    TOOLS_ZIP=commandlinetools-mac_x86_64-16111833_latest.zip
+    TOOLS_SHA1=112cf9618794a997ff273537d55bee02c22abffe ;;
+  *) echo "install_sdk.sh supports Linux x86-64 and macOS" >&2; exit 2 ;;
+esac
 # The hash sdkmanager records for the accepted text of android-sdk-license.
 LICENSE_HASH=24333f8a63b6825ea9c5514f83c2829b004d1fee
 
 PACKAGES=("platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358")
 if [ "$EMULATOR" = "--emulator" ]; then
-  PACKAGES+=("emulator" "system-images;android-35;default;x86_64")
+  PACKAGES+=("emulator" "system-images;android-35;default;$IMAGE_ABI")
 fi
 
 mkdir -p "$SDK/cmdline-tools"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl -fsSL -o "$work/tools.zip" "https://dl.google.com/android/repository/$TOOLS_ZIP"
-echo "$TOOLS_SHA1  $work/tools.zip" | sha1sum -c -
+echo "$TOOLS_SHA1  $work/tools.zip" | shasum -a 1 -c -
 unzip -q "$work/tools.zip" -d "$work"
 rm -rf "$SDK/cmdline-tools/latest"
 mv "$work/cmdline-tools" "$SDK/cmdline-tools/latest"
