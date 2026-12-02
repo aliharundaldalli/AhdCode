@@ -55,6 +55,7 @@ usage:
   ahdcode package <entry.ahd> [--name <name>] [--output <folder>] [--icon <icon.png>]
                   [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
                   [--inprocess] [--app-id <id>] [--version-code <n>] [--version-name <text>]
+                  [--release --keystore <file> --key-alias <alias>] [--format apk|aab]
                                              make a desktop, Web or Android (--target android-arm64) package
   ahdcode run   <entry.ahd> [-- <args>...]   compile and run
   ahdcode dev   [--https [--cert FILE --key FILE]] <entry.ahd>
@@ -232,7 +233,8 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 	var options packaging.Options
 	values := map[string]*string{"--name": &options.Name, "--output": &options.Output, "-o": &options.Output,
 		"--icon": &options.Icon, "--target": &options.Target, "--helpers": &options.Helpers,
-		"--app-id": &options.AppID, "--version-name": &options.VersionName}
+		"--app-id": &options.AppID, "--version-name": &options.VersionName,
+		"--format": &options.Format, "--keystore": &options.Keystore, "--key-alias": &options.KeyAlias}
 	versionCode := ""
 	values["--version-code"] = &versionCode
 	for index := 0; index < len(arguments); index++ {
@@ -243,6 +245,10 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 		}
 		if argument == "--inprocess" {
 			options.InProcess = true
+			continue
+		}
+		if argument == "--release" {
+			options.Release = true
 			continue
 		}
 		if argument == "--web" || argument == "--pwa" {

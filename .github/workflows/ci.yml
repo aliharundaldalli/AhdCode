@@ -359,10 +359,30 @@ jobs:
       - name: Check the toolchain
         run: go run ./cmd/ahdcode doctor mobile
 
-      - name: Build APKs and check their contents
+      - name: Fetch bundletool (App Bundles), pinned and verified
+        # Google's bundletool is not part of the SDK and AhdCode does not
+        # ship it. The release asset is checked against the SHA-256 GitHub
+        # records for it, and against the digest pinned here.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLETOOL_VERSION: "1.18.3"
+          BUNDLETOOL_SHA256: ""
+        run: |
+          jar="$RUNNER_TEMP/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          curl -fsSL -o "$jar" "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          actual="$(sha256sum "$jar" | cut -d' ' -f1)"
+          published="$(gh api "repos/google/bundletool/releases/tags/$BUNDLETOOL_VERSION" \
+            --jq ".assets[] | select(.name == \"bundletool-all-$BUNDLETOOL_VERSION.jar\") | .digest")"
+          echo "sha256 $actual; GitHub records $published"
+          test "sha256:$actual" = "$published"
+          if [ -n "$BUNDLETOOL_SHA256" ]; then test "$actual" = "$BUNDLETOOL_SHA256"; fi
+          echo "AHDCODE_BUNDLETOOL=$jar" >> "$GITHUB_ENV"
+
+      - name: Build debug and release APKs and an App Bundle; check their contents
         env:
           AHDCODE_TEST_ANDROID: "1"
-        run: go test -count=1 -v -timeout 20m -run 'TestAndroid(Package|APK)' ./internal/packaging
+          AHDCODE_TEST_ANDROID_BUNDLE: "1"
+        run: go test -count=1 -v -timeout 30m -run 'TestAndroid(Package|APK|ReleaseAPK|AppBundle)' ./internal/packaging
 
       - name: Start the emulator
         run: |

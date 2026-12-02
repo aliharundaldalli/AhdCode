@@ -50,6 +50,22 @@ func packageAndroid(options Options, result Result) Result {
 	if options.Web || options.Helpers != "" || options.Console {
 		return fail("--web, --helpers and --console do not apply to Android")
 	}
+	extension := ".apk"
+	switch options.Format {
+	case "", "apk":
+	case "aab":
+		extension = ".aab"
+	default:
+		return fail("unknown --format %q; use apk or aab", options.Format)
+	}
+	if !options.Release && (options.Keystore != "" || options.KeyAlias != "") {
+		return fail("--keystore and --key-alias sign a release; add --release")
+	}
+	if err := mobile.CheckSigning(mobile.AndroidApp{Release: options.Release, Bundle: extension == ".aab",
+		Keystore: options.Keystore, KeyAlias: options.KeyAlias, KeystorePasswordEnv: mobile.KeystorePasswordVariable,
+		TestHooks: options.AndroidTestHooks}); err != nil {
+		return fail("%s", err.Error())
+	}
 	targets, err := androidTargets(options.Target)
 	if err != nil {
 		return fail("%s", err.Error())
@@ -87,7 +103,7 @@ func packageAndroid(options Options, result Result) Result {
 	if err := os.MkdirAll(options.Output, 0o755); err != nil {
 		return fail("the output folder %s cannot be created", options.Output)
 	}
-	final := filepath.Join(options.Output, options.Name+".apk")
+	final := filepath.Join(options.Output, options.Name+extension)
 	if info, err := os.Lstat(final); err == nil && !info.Mode().IsRegular() {
 		return fail("%s exists and is not a file", final)
 	}
@@ -108,23 +124,26 @@ func packageAndroid(options Options, result Result) Result {
 			"-target", strings.Join(goTargets, ","), "-androidapi", strconv.Itoa(minSDK),
 			"-javapkg", javaPackage, "-o", aar, "./"+build.MobileEntryPackage)
 	}
-	staged := filepath.Join(work, "out.apk")
+	staged := filepath.Join(work, "out"+extension)
 	app := mobile.AndroidApp{
 		ID: appID, Label: options.Name, VersionCode: options.VersionCode, VersionName: options.VersionName,
 		Targets: targets, Icon: iconBytes, TestHooks: options.AndroidTestHooks,
+		Release: options.Release, Bundle: extension == ".aab", Keystore: options.Keystore, KeyAlias: options.KeyAlias,
+		KeystorePasswordEnv: mobile.KeystorePasswordVariable, KeyPasswordEnv: mobile.KeyPasswordVariable,
 	}
 	if err := mobile.BuildAPK(tools, app, bind, mobile.ExecRunner, work, staged); err != nil {
 		return fail("%s", err.Error())
 	}
 	if err := placeAPK(final, staged); err != nil {
-		return fail("the APK cannot be written to %s: %v", final, err)
+		return fail("the package cannot be written to %s: %v", final, err)
 	}
 	result.Application = final
 	return result
 }
 
-// placeAPK copies the staged APK to final through a temporary file in the
-// same folder. An existing final is replaced only when it is itself an APK.
+// placeAPK copies the staged APK or App Bundle to final through a temporary
+// file in the same folder. An existing final is replaced only when it is
+// itself an APK or an App Bundle.
 func placeAPK(final, staged string) error {
 	if info, err := os.Lstat(final); err == nil {
 		if !info.Mode().IsRegular() {
@@ -134,14 +153,14 @@ func placeAPK(final, staged string) error {
 		isAPK := false
 		if err == nil {
 			for _, file := range reader.File {
-				if file.Name == "AndroidManifest.xml" {
+				if file.Name == "AndroidManifest.xml" || file.Name == "BundleConfig.pb" {
 					isAPK = true
 				}
 			}
 			reader.Close()
 		}
 		if !isAPK {
-			return fmt.Errorf("%s exists and is not an APK; choose another --output or --name", final)
+			return fmt.Errorf("%s exists and is not an Android package; choose another --output or --name", final)
 		}
 	}
 	source, err := os.Open(staged)

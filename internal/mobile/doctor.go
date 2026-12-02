@@ -147,6 +147,15 @@ func Doctor(env Environment) (checks []Check, androidReady bool) {
 	// The binding tool.
 	add("ebitenmobile", Info, "fetched at its pinned version (Ebitengine v2.10.2) through the Go module proxy when an Android application is first packaged")
 
+	// bundletool, for App Bundles only.
+	if path := env.Getenv("AHDCODE_BUNDLETOOL"); path == "" {
+		add("bundletool", Info, "needed only for App Bundles (--format aab): download bundletool-all-<version>.jar from Google's bundletool releases and set AHDCODE_BUNDLETOOL to its path")
+	} else if isFile(path) {
+		add("bundletool", OK, path)
+	} else {
+		add("bundletool", Info, "AHDCODE_BUNDLETOOL is "+path+", which is not a file; App Bundles cannot be built")
+	}
+
 	// iOS.
 	if env.GOOS != "darwin" {
 		add("Xcode (iOS)", Info, "iOS builds need macOS with Xcode")

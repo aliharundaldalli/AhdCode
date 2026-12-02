@@ -75,8 +75,16 @@ type Options struct {
 	VersionCode int
 	VersionName string
 	// AndroidTestHooks builds the input method test receiver into the APK;
-	// only device tests set it.
+	// only device tests set it, never with Release.
 	AndroidTestHooks bool
+	// Release builds a store package, signed with Keystore and KeyAlias
+	// (the passwords come from the environment, see mobile.AndroidApp);
+	// otherwise a debug package signed with the platform's debug key.
+	Release            bool
+	Keystore, KeyAlias string
+	// Format is "apk" (the default) or "aab" (an Android App Bundle, with
+	// Release).
+	Format string
 }
 
 // Result describes a finished application.
@@ -264,6 +272,9 @@ func Package(options Options) Result {
 	}
 	if options.AppID != "" || options.VersionCode != 0 || options.VersionName != "" {
 		return fail("--app-id, --version-code and --version-name apply only to Android targets")
+	}
+	if options.Release || options.Format != "" || options.Keystore != "" || options.KeyAlias != "" {
+		return fail("--release, --format, --keystore and --key-alias apply only to Android targets")
 	}
 	target, known := Targets[options.Target]
 	if !known {

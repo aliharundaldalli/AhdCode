@@ -27,6 +27,11 @@ type AndroidToolchain struct {
 	Platform    int
 	Javac       string
 	Keytool     string
+	Java        string // runs bundletool
+	Jarsigner   string // signs an App Bundle
+	// Bundletool is Google's bundletool jar (AHDCODE_BUNDLETOOL), needed
+	// only for App Bundles; AhdCode does not ship or fetch it.
+	Bundletool string
 }
 
 // FindAndroid resolves the toolchain or explains, in the words `ahdcode
@@ -58,11 +63,14 @@ func FindAndroid(env Environment) (AndroidToolchain, error) {
 		tools.Platform = level
 		tools.PlatformJar = filepath.Join(tools.SDK, "platforms", "android-"+strconv.Itoa(level), "android.jar")
 	}
-	tools.Javac, tools.Keytool = "javac", "keytool"
+	tools.Javac, tools.Keytool, tools.Java, tools.Jarsigner = "javac", "keytool", "java", "jarsigner"
 	if home := env.Getenv("JAVA_HOME"); home != "" {
 		tools.Javac = filepath.Join(home, "bin", executable(env.GOOS, "javac"))
 		tools.Keytool = filepath.Join(home, "bin", executable(env.GOOS, "keytool"))
+		tools.Java = filepath.Join(home, "bin", executable(env.GOOS, "java"))
+		tools.Jarsigner = filepath.Join(home, "bin", executable(env.GOOS, "jarsigner"))
 	}
+	tools.Bundletool = env.Getenv("AHDCODE_BUNDLETOOL")
 	for _, required := range []string{tools.PlatformJar, tools.buildTool("aapt2"), tools.buildTool("zipalign")} {
 		if !isFile(required) {
 			return AndroidToolchain{}, fmt.Errorf("%s is missing from the Android SDK", required)
@@ -111,13 +119,59 @@ type AndroidApp struct {
 	Targets     []string // keys of AndroidTargets, in order
 	Icon        []byte   // a PNG for the launcher; none uses the system default
 	MinSDK      int
-	// Keystore signs the APK. Empty uses the Android debug key
-	// (~/.android/debug.keystore, created by keytool if missing, as the
-	// Android tools do); a debug-signed APK is for testing, not for a store.
-	Keystore, KeystorePassword, KeyAlias, KeyPassword string
+	// Release builds a release package: not debuggable, without test hooks
+	// or the trace switch, signed with Keystore and KeyAlias. A debug
+	// package (Release false) is debuggable and signed with the Android
+	// debug key (~/.android/debug.keystore, created by keytool if missing,
+	// as the Android tools do); it is for testing, never for a store.
+	Release bool
+	// Bundle builds an Android App Bundle (.aab, for Google Play) instead of
+	// an APK; it needs Release and bundletool.
+	Bundle bool
+	// Keystore and KeyAlias name the release key. Its passwords are never
+	// passed as arguments: the signing tools read them from the environment
+	// variables named by KeystorePasswordEnv and KeyPasswordEnv (the key
+	// password defaults to the keystore's).
+	Keystore, KeyAlias                  string
+	KeystorePasswordEnv, KeyPasswordEnv string
 	// TestHooks adds the input method test receiver to the activity (see
-	// imeTestHook). Only Android device tests build with it.
+	// imeTestHook). Only Android device tests build with it, never a
+	// release.
 	TestHooks bool
+}
+
+// Environment variables holding the release key's passwords.
+const (
+	KeystorePasswordVariable = "AHDCODE_ANDROID_KEYSTORE_PASSWORD"
+	KeyPasswordVariable      = "AHDCODE_ANDROID_KEY_PASSWORD"
+)
+
+// CheckSigning refuses a release without a usable release key, and test
+// hooks in a release.
+func CheckSigning(app AndroidApp) error {
+	if app.Bundle && !app.Release {
+		return errors.New("an App Bundle (--format aab) is for Google Play and needs --release with your upload key")
+	}
+	if !app.Release {
+		return nil
+	}
+	if app.TestHooks {
+		return errors.New("test hooks cannot be built into a release")
+	}
+	if app.Keystore == "" || app.KeyAlias == "" {
+		return errors.New("--release needs --keystore <file> and --key-alias <alias>; the keystore password is read from " + KeystorePasswordVariable)
+	}
+	info, err := os.Stat(app.Keystore)
+	if err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the keystore %s is not a readable file", app.Keystore)
+	}
+	if filepath.Base(app.Keystore) == "debug.keystore" || app.KeyAlias == "androiddebugkey" {
+		return errors.New("a release cannot be signed with the Android debug key")
+	}
+	if app.KeystorePasswordEnv == "" || os.Getenv(app.KeystorePasswordEnv) == "" {
+		return errors.New("set " + KeystorePasswordVariable + " to the keystore's password; it is never taken as an argument")
+	}
+	return nil
 }
 
 // The oldest Android version AhdCode applications run on (Android 6.0).
@@ -189,8 +243,15 @@ func ExecRunner(dir string, env []string, name string, args ...string) (string, 
 type Binder func(goTargets []string, minSDK int, javaPackage, aarPath string, env []string) (string, error)
 
 // BuildAPK binds the workspace's entry package into an AAR and assembles,
-// aligns and signs an APK at output. work is an empty private folder.
+// aligns and signs an APK (or, with app.Bundle, an App Bundle) at output.
+// work is an empty private folder.
 func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, work, output string) error {
+	if err := CheckSigning(app); err != nil {
+		return err
+	}
+	if app.Bundle && tools.Bundletool == "" {
+		return errors.New("an App Bundle needs Google's bundletool: download bundletool-all-<version>.jar from https://github.com/google/bundletool/releases and set AHDCODE_BUNDLETOOL to its path")
+	}
 	if !ValidApplicationID(app.ID) {
 		return fmt.Errorf("%q cannot be an Android application id; use two or more dot-separated names such as dev.ahdcode.app.notes", app.ID)
 	}
@@ -239,7 +300,7 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 	if err := os.WriteFile(manifest, []byte(androidManifest(app, len(app.Icon) > 0)), 0o600); err != nil {
 		return err
 	}
-	link := []string{"link", "-o", filepath.Join(work, "base.apk"), "--manifest", manifest, "-I", tools.PlatformJar,
+	link := []string{"link", "--manifest", manifest, "-I", tools.PlatformJar,
 		"--min-sdk-version", strconv.Itoa(app.MinSDK), "--target-sdk-version", strconv.Itoa(tools.Platform)}
 	if len(app.Icon) > 0 {
 		iconDir := filepath.Join(resources, "mipmap")
@@ -254,7 +315,13 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 		}
 		link = append(link, filepath.Join(compiled, "res.zip"))
 	}
-	if output, err := run(work, nil, tools.buildTool("aapt2"), link...); err != nil {
+	linked := append(append([]string(nil), link...), "-o", filepath.Join(work, "base.apk"))
+	if app.Bundle {
+		// An App Bundle holds the manifest and resources in protocol
+		// buffer form, which Google Play turns into APKs.
+		linked = append(append([]string(nil), link...), "--proto-format", "-o", filepath.Join(work, "base-proto.zip"))
+	}
+	if output, err := run(work, nil, tools.buildTool("aapt2"), linked...); err != nil {
 		return fmt.Errorf("aapt2 could not link the manifest:\n%s", strings.TrimSpace(output))
 	}
 
@@ -263,7 +330,7 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 	if err := os.MkdirAll(filepath.Dir(sourceFile), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(sourceFile, []byte(mainActivity(app.ID, app.TestHooks)), 0o600); err != nil {
+	if err := os.WriteFile(sourceFile, []byte(mainActivity(app.ID, app.TestHooks, app.Release)), 0o600); err != nil {
 		return err
 	}
 	jarPath := filepath.Join(work, "classes.jar")
@@ -295,6 +362,10 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 		return err
 	}
 
+	if app.Bundle {
+		return buildBundle(tools, app, run, work, dexBytes, libraries, output)
+	}
+
 	// 4. The APK: aapt2's output plus code and native libraries, aligned
 	// (native libraries on 16 KiB pages, as Android 15 requires) and signed.
 	unaligned := filepath.Join(work, "unaligned.apk")
@@ -305,22 +376,167 @@ func BuildAPK(tools AndroidToolchain, app AndroidApp, bind Binder, run Runner, w
 	if output, err := run(work, nil, tools.buildTool("zipalign"), "-f", "-P", "16", "4", unaligned, aligned); err != nil {
 		return fmt.Errorf("zipalign failed:\n%s", strings.TrimSpace(output))
 	}
-	keystore, storePass, alias, keyPass, err := signingKey(tools, app, run)
+	key, err := signingKey(tools, app, run)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		return err
 	}
-	if output, err := run(work, nil, tools.buildTool("apksigner"), "sign", "--ks", keystore,
-		"--ks-pass", "pass:"+storePass, "--ks-key-alias", alias, "--key-pass", "pass:"+keyPass,
-		"--min-sdk-version", strconv.Itoa(app.MinSDK), "--out", output, aligned); err != nil {
-		return fmt.Errorf("apksigner failed:\n%s", strings.TrimSpace(output))
+	sign := append(append([]string{"sign"}, key.apksigner()...),
+		"--min-sdk-version", strconv.Itoa(app.MinSDK), "--out", output, aligned)
+	if text, err := run(work, nil, tools.buildTool("apksigner"), sign...); err != nil {
+		return fmt.Errorf("apksigner failed:\n%s", strings.TrimSpace(text))
 	}
-	if output, err := run(work, nil, tools.buildTool("apksigner"), "verify", output); err != nil {
-		return fmt.Errorf("the signed APK does not verify:\n%s", strings.TrimSpace(output))
+	certificates, err := run(work, nil, tools.buildTool("apksigner"), "verify", "--print-certs", output)
+	if err != nil {
+		return fmt.Errorf("the signed APK does not verify:\n%s", strings.TrimSpace(certificates))
+	}
+	if app.Release && strings.Contains(certificates, "CN=Android Debug") {
+		os.Remove(output)
+		return errors.New("the release APK was signed with an Android debug certificate; use your release key")
 	}
 	return nil
+}
+
+// signing is the key an APK or App Bundle is signed with. Passwords of a
+// release key stay in the environment variables the user set; the tools
+// read them there, so they never appear in a command line.
+type signing struct {
+	keystore, alias    string
+	storeEnv, keyEnv   string // release: variable names
+	storePass, keyPass string // debug: the Android debug key's well-known passwords
+}
+
+func (key signing) apksigner() []string {
+	arguments := []string{"--ks", key.keystore, "--ks-key-alias", key.alias}
+	if key.storeEnv != "" {
+		return append(arguments, "--ks-pass", "env:"+key.storeEnv, "--key-pass", "env:"+key.keyEnv)
+	}
+	return append(arguments, "--ks-pass", "pass:"+key.storePass, "--key-pass", "pass:"+key.keyPass)
+}
+
+// buildBundle writes a signed App Bundle: a base module (manifest and
+// resources in protocol buffer form, code, native libraries) that
+// bundletool turns into a bundle, with native libraries stored
+// uncompressed on 16 KiB pages in the APKs Google Play makes from it.
+func buildBundle(tools AndroidToolchain, app AndroidApp, run Runner, work string, dex []byte, libraries map[string][]byte, output string) error {
+	module := filepath.Join(work, "base-module.zip")
+	if err := assembleModule(filepath.Join(work, "base-proto.zip"), module, dex, libraries); err != nil {
+		return err
+	}
+	config := filepath.Join(work, "BundleConfig.json")
+	if err := os.WriteFile(config, []byte(bundleConfig), 0o600); err != nil {
+		return err
+	}
+	unsigned := filepath.Join(work, "unsigned.aab")
+	if text, err := run(work, nil, tools.Java, "-jar", tools.Bundletool, "build-bundle",
+		"--modules="+module, "--config="+config, "--output="+unsigned); err != nil {
+		return fmt.Errorf("bundletool could not build the App Bundle:\n%s", strings.TrimSpace(text))
+	}
+	key, err := signingKey(tools, app, run)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+		return err
+	}
+	if text, err := run(work, nil, tools.Jarsigner, "-keystore", key.keystore,
+		"-storepass:env", key.storeEnv, "-keypass:env", key.keyEnv,
+		"-signedjar", output, unsigned, key.alias); err != nil {
+		return fmt.Errorf("jarsigner could not sign the App Bundle:\n%s", strings.TrimSpace(text))
+	}
+	verified, err := run(work, nil, tools.Jarsigner, "-verify", "-certs", output)
+	if err != nil || !strings.Contains(verified, "jar verified") {
+		os.Remove(output)
+		return fmt.Errorf("the signed App Bundle does not verify:\n%s", strings.TrimSpace(verified))
+	}
+	if strings.Contains(verified, "CN=Android Debug") {
+		os.Remove(output)
+		return errors.New("the App Bundle was signed with an Android debug certificate; use your upload key")
+	}
+	if text, err := run(work, nil, tools.Java, "-jar", tools.Bundletool, "validate", "--bundle="+output); err != nil {
+		os.Remove(output)
+		return fmt.Errorf("bundletool does not accept the App Bundle:\n%s", strings.TrimSpace(text))
+	}
+	return nil
+}
+
+// bundleConfig keeps native libraries uncompressed and aligned to 16 KiB
+// pages in the APKs generated from the bundle, as in AhdCode's APKs.
+const bundleConfig = `{"optimizations": {"uncompressNativeLibraries": {"enabled": true, "alignment": "PAGE_ALIGNMENT_16K"}}}
+`
+
+// assembleModule rearranges aapt2's protocol buffer output into a bundle
+// module: manifest/AndroidManifest.xml, resources.pb, res/, dex/ and lib/.
+func assembleModule(proto, output string, dex []byte, libraries map[string][]byte) error {
+	reader, err := zip.OpenReader(proto)
+	if err != nil {
+		return fmt.Errorf("aapt2's output cannot be read: %v", err)
+	}
+	defer reader.Close()
+	file, err := os.Create(output)
+	if err != nil {
+		return err
+	}
+	writer := zip.NewWriter(file)
+	stamp := time.Date(1981, 1, 1, 0, 0, 0, 0, time.UTC)
+	write := func(name string, data []byte) error {
+		entry, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: stamp})
+		if err != nil {
+			return err
+		}
+		_, err = entry.Write(data)
+		return err
+	}
+	for _, entry := range reader.File {
+		name := entry.Name
+		switch {
+		case name == "AndroidManifest.xml":
+			name = "manifest/AndroidManifest.xml"
+		case name == "resources.pb" || strings.HasPrefix(name, "res/"):
+		default:
+			continue
+		}
+		source, err := entry.Open()
+		if err != nil {
+			writer.Close()
+			file.Close()
+			return err
+		}
+		data, err := io.ReadAll(source)
+		source.Close()
+		if err == nil {
+			err = write(name, data)
+		}
+		if err != nil {
+			writer.Close()
+			file.Close()
+			return err
+		}
+	}
+	names := []string{}
+	for name := range libraries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if err := write("dex/classes.dex", dex); err != nil {
+		writer.Close()
+		file.Close()
+		return err
+	}
+	for _, name := range names {
+		if err := write(name, libraries[name]); err != nil {
+			writer.Close()
+			file.Close()
+			return err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // readAAR returns the AAR's classes.jar and its native libraries for abis,
@@ -414,30 +630,30 @@ func assembleAPK(base, output string, dex []byte, libraries map[string][]byte) e
 
 // signingKey returns the keystore to sign with, creating the standard
 // Android debug key when none was given and none exists yet.
-func signingKey(tools AndroidToolchain, app AndroidApp, run Runner) (keystore, storePass, alias, keyPass string, err error) {
-	if app.Keystore != "" {
-		keyPass = app.KeyPassword
-		if keyPass == "" {
-			keyPass = app.KeystorePassword
+func signingKey(tools AndroidToolchain, app AndroidApp, run Runner) (signing, error) {
+	if app.Release {
+		keyEnv := app.KeyPasswordEnv
+		if keyEnv == "" || os.Getenv(keyEnv) == "" {
+			keyEnv = app.KeystorePasswordEnv
 		}
-		return app.Keystore, app.KeystorePassword, app.KeyAlias, keyPass, nil
+		return signing{keystore: app.Keystore, alias: app.KeyAlias, storeEnv: app.KeystorePasswordEnv, keyEnv: keyEnv}, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", "", "", fmt.Errorf("no home folder for the Android debug key: %v", err)
+		return signing{}, fmt.Errorf("no home folder for the Android debug key: %v", err)
 	}
-	keystore = filepath.Join(home, ".android", "debug.keystore")
+	keystore := filepath.Join(home, ".android", "debug.keystore")
 	if !isFile(keystore) {
 		if err := os.MkdirAll(filepath.Dir(keystore), 0o700); err != nil {
-			return "", "", "", "", err
+			return signing{}, err
 		}
 		if output, err := run("", nil, tools.Keytool, "-genkeypair", "-keystore", keystore, "-storepass", "android",
 			"-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize", "2048",
 			"-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US"); err != nil {
-			return "", "", "", "", fmt.Errorf("keytool could not create the Android debug key:\n%s", strings.TrimSpace(output))
+			return signing{}, fmt.Errorf("keytool could not create the Android debug key:\n%s", strings.TrimSpace(output))
 		}
 	}
-	return keystore, "android", "androiddebugkey", "android", nil
+	return signing{keystore: keystore, alias: "androiddebugkey", storePass: "android", keyPass: "android"}, nil
 }
 
 func filesUnder(root, suffix string) ([]string, error) {
@@ -489,7 +705,8 @@ func androidManifest(app AndroidApp, icon bool) string {
     android:versionCode="` + strconv.Itoa(app.VersionCode) + `"
     android:versionName="` + xmlAttribute(app.VersionName) + `">
   <application android:label="` + xmlAttribute(app.Label) + `"` + iconAttribute + `
-      android:hasCode="true" android:allowBackup="false" android:extractNativeLibs="false">
+      android:hasCode="true" android:allowBackup="false" android:extractNativeLibs="false"
+      android:debuggable="` + strconv.FormatBool(!app.Release) + `">
     <activity android:name=".MainActivity" android:exported="true"
         android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density"
         android:windowSoftInputMode="adjustResize">
@@ -510,10 +727,22 @@ func androidManifest(app AndroidApp, icon bool) string {
 // system bars, a display cutout and the on-screen keyboard are applied as
 // padding, so the program never draws or receives taps under them (Android
 // 15 draws every application edge to edge).
-func mainActivity(id string, testHooks bool) string {
+func mainActivity(id string, testHooks, release bool) string {
 	hook, call := "", ""
-	if testHooks {
+	if testHooks && !release {
 		hook, call = imeTestHook(id), "\n        startInputMethodTestHook();"
+	}
+	// A debug build logs the window loop's trace when a test starts it with
+	// ahdcode_trace; a release build has no such switch.
+	trace := `
+        // A test starts the activity with ahdcode_trace to log the window
+        // loop's transitions (screens shown and closed, Back, touches).
+        if (getIntent() != null && getIntent().getBooleanExtra("ahdcode_trace", false)) {
+            Ahdmobile.trace(true);
+            ScreenView.trace = true;
+        }`
+	if release {
+		trace = ""
 	}
 	return `package ` + id + `;
 
@@ -868,13 +1097,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle state) {
-        super.onCreate(state);
-        // A test starts the activity with ahdcode_trace to log the window
-        // loop's transitions (screens shown and closed, Back, touches).
-        if (getIntent() != null && getIntent().getBooleanExtra("ahdcode_trace", false)) {
-            Ahdmobile.trace(true);
-            ScreenView.trace = true;
-        }
+        super.onCreate(state);` + trace + `
         Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());` + call + `
         view = new ScreenView(this);
         field = new Field(this, view);

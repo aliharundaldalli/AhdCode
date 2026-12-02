@@ -559,6 +559,50 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.expectExit()
 }
 
+// A release APK, as published, on the device: it starts, takes taps and
+// typing, pauses and resumes, and ends; it is not debuggable, so its private
+// files cannot be read through adb (run-as), and it has no trace switch.
+func TestAndroidDeviceRelease(t *testing.T) {
+	if os.Getenv("AHDCODE_TEST_ANDROID") != "1" {
+		t.Skip("set AHDCODE_TEST_ANDROID=1 with the Android SDK and NDK installed (see `ahdcode doctor mobile`)")
+	}
+	d := newDevice(t, "dev.ahdcode.test.release")
+	keystore, alias := releaseKey(t)
+	result := packageRelease(t, "apk", keystore, alias)
+	if result.Application == "" {
+		t.Fatalf("release packaging failed:\n%s", diagnosticText(result))
+	}
+	d.useSetting("show_ime_with_hard_keyboard", "0")
+	d.install(result.Application)
+	d.startLog()
+	d.launch() // the trace extra is ignored by a release
+	d.expect("started")
+	d.tap("input", cyan)
+	d.typeSlowly("Ok")
+	d.tap("save", magenta)
+	d.expect("save 1 name=Ok")
+	d.key("KEYCODE_HOME")
+	d.expect("paused 1")
+	d.launch()
+	d.expect("resumed 1")
+	// run-as must fail: only a debuggable package lets adb into its files.
+	output, err := exec.Command(d.adb, "shell", "run-as", d.app, "ls").CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "not debuggable") {
+		t.Errorf("run-as on a release: %v %q", err, output)
+	}
+	d.mu.Lock()
+	for _, line := range d.all {
+		if strings.Contains(line, "GoLog") && strings.Contains(line, "): host ") {
+			t.Errorf("a release wrote the window loop's trace: %q", line)
+			break
+		}
+	}
+	d.mu.Unlock()
+	d.key("KEYCODE_BACK")
+	d.expect("closed saves=1 pauses=1 resumes=1")
+	d.expectExit()
+}
+
 // A Graphics Canvas is scaled to the screen keeping its proportions; a tap
 // reports Canvas coordinates (origin in the middle, y up).
 func TestAndroidDeviceCanvas(t *testing.T) {
