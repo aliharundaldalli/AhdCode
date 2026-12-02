@@ -84,16 +84,19 @@ for Android.
   no tap is lost however quick, and a long press lasts as long as the finger
   stays down; a Button clicks when the finger lifts.
 - **Keyboard.** Tapping a TextInput, PasswordInput or TextArea opens the
-  phone's on-screen keyboard and the screen is laid out above it. Typing,
+  phone's on-screen keyboard and the screen is laid out above it. While the
+  field has the focus, its text is held by an invisible Android text field,
+  which the keyboard edits as it edits any Android text field; after every
+  change the field shows exactly what that text field holds. Typing,
   deleting, the keyboard's corrections and composing text (shown underlined
-  at the caret until it is chosen) all reach the field; text the keyboard is
-  still composing is kept when the focus moves. Closing the keyboard (Back)
-  takes the focus from the field and does not close the screen. A hardware
-  keyboard types as well. A TextArea does not show composing text until it is
-  committed. **Known defect D7:** keys arriving a few milliseconds apart (a
-  held-down hardware key, a barcode scanner acting as a keyboard) can lose
-  a letter or put one out of order; typing at a person's speed is not
-  affected. See the QA report.
+  at the caret until it is chosen) all reach the field, in order, however
+  fast keys arrive. Text the keyboard is still composing is kept when the
+  focus moves. Closing the keyboard (Back) takes the focus from the field and
+  does not close the screen. A hardware keyboard types as well. A TextArea
+  does not show composing text until it is committed. A PasswordInput tells
+  the keyboard that it holds a password, so the keyboard does not learn or
+  suggest from it. If the program sets a field's text while it is being
+  edited, the program's text wins, as on a desktop.
 - **Pause and resume.** `GUI.onPause` and `GUI.onResume` run when the
   application goes to the background and comes back (see
   [GUI](GUI.md#application-pause-and-resume)). Save or commit in the pause
@@ -120,7 +123,7 @@ the Phase 2 QA report.
 | The APK holds an AArch64 and an x86-64 library, each needing only Android system libraries, aligned for 16 KiB pages, stored uncompressed and page-aligned; manifest, signature and alignment verify | `TestAndroidAPKContents` |
 | A GUI program starts, taps reach the right controls inside the safe area, quick taps in a row and a long press click the right number of times, Home and return pause and resume once each, Back closes a second screen and then the program, and the application ends | `TestAndroidDeviceGUI` (x86_64 emulator, Android 15) |
 | A Canvas keeps its proportions; taps report Canvas coordinates, also five in a row and after coming back from the background | `TestAndroidDeviceCanvas` |
-| The on-screen keyboard opens and the screen is laid out above it; typing, deleting, Turkish letters, emoji, composing text; Back closes the keyboard only; text kept across rotation and the background | `TestAndroidDeviceKeyboard` |
+| The on-screen keyboard opens and the screen is laid out above it; typing, deleting, Turkish letters, emoji, composing text; composing text kept when the focus moves to another field; Back closes the keyboard only; text kept across rotation and the background; 26 letters typed and 28 deleted a few milliseconds apart, none lost or out of order | `TestAndroidDeviceKeyboard` |
 | Rows committed to SQLite survive the process being killed | `TestAndroidDeviceSQLite` |
 
 ## Not verified yet
