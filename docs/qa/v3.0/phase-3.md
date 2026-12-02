@@ -68,6 +68,11 @@ makes from it passes the release APK checks); `TestAndroidReleaseAPK`
 refused, no trace), GUI 3/3, Canvas 3/3, SQLite 3/3, Keyboard **2/3** — see
 F3 (§4.1).
 
+CI run 46974130838 (`6593d66`, with the F3 diagnostics): **all 20 jobs
+pass**; Android device tests 3/3 each, keyboard included. The Android job
+re-run on the same commit (job 143818791609): every device test 3/3 again.
+iOS run 46974130678: pass.
+
 ### 3.2 iOS (macOS 15, Xcode 16.4)
 
 iOS run 46963808349 (`1374150`), all steps **pass**:
@@ -132,8 +137,15 @@ altered; whether the tap was delivered elsewhere or the application
 stopped processing is not yet known: the screenshots and full device log
 are in the run's artifact, which this environment cannot download. The
 test now logs each tap's time and position and, on failure, the whole
-device log and the window list; the test itself is unchanged. Phase 3 is
-not complete while F3 is open.
+device log and the window list; the test itself is unchanged.
+
+Since then the keyboard test passed 6 of 6 (run 46974130838 and its
+re-run); over the four runs of this round it passed 11 of 12. F3 has not
+recurred with the diagnostics in place, so its cause is still unknown. It
+stays open: a rare lost tap after fast typing would be a real defect, and
+one clean round is not a fix. When it recurs, the job log will show the
+tap's time and position, the whole device log (input dispatch, any ANR)
+and the windows on screen.
 
 Known limits: a build interrupted by a signal can leave its temporary
 folder (same as desktop builds); iOS touches in CI are synthetic (the
@@ -164,8 +176,8 @@ verified only by the device procedure.
 | Android release APK/AAB | done: release APK (local, CI, emulator 3/3) and App Bundle (CI) |
 | Signing and secrets handled safely | done (§4) |
 | iOS build/packaging works | done in CI for the Simulator and (unsigned) device link; signed device build untested (no identity) |
-| CI checks pass | iOS: yes (runs 46963808349, 46967401062); CI run 46967401145: every job but Android, whose keyboard test failed once in three (F3, open) |
-| D7 and D10 do not return | no altered text in any run; F3 (a lost Save tap after the burst) is open and blocks this line |
+| CI checks pass | yes on the current code: CI run 46974130838 20/20 and its Android re-run, iOS run 46974130678; one earlier Android failure (F3) is unexplained and open |
+| D7 and D10 do not return | no altered or lost text in any run on Android or iOS; F3 (a Save tap lost once after the burst, 1 of 12) is open |
 | No desktop/Web regression | none found: local suites and all desktop, Web and database CI jobs pass (§3.3) |
 | Unverified areas stated | §2, §6 |
 | Distribution and test procedures documented | done |
