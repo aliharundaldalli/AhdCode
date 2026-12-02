@@ -3,16 +3,17 @@
 Date: 2026-12-01. Branch `feature/v3.0-mobile`. Guide: [Mobile](../../MOBILE.md).
 Earlier phases: [Phase 1 review](phase-1-review.md).
 
-**Result (updated after the stabilization round, §9).** `ahdcode package
+**Result (updated after the completion round, §10).** `ahdcode package
 app.ahd --target android-arm64` builds a signed APK from an AhdCode GUI or
 Graphics program. On an Android 15 x86_64 emulator in CI, GUI, Canvas,
 SQLite and on-screen-keyboard programs run end to end, driven only from
-outside. Touch input is lossless (event queue). The on-screen keyboard opens,
-lays the screen out above it, and accepts typing, deletion, Turkish letters,
-emoji, composition, rotation and a trip to the background. **Phase 2 is not
-closed:** defect D7 (letters lost or reordered when keys arrive milliseconds
-apart) is open and keeps the Android job red, and nothing has run on ARM64
-hardware (no access; see §9.4).
+outside, three times per run. Touch input is lossless (event queue). Defect
+D7 is fixed at its root: a focused text field is edited through an
+AhdCode-owned Android text field that is the single source of truth
+(§10.1); 26 letters typed and 28 deleted milliseconds apart arrive whole and
+in order (run 46861725463, 3 of 3). **Phase 2 is complete on the emulator;
+it is not closed:** nothing has run on ARM64 hardware (no access; §9.4,
+§10.5), and that decision is the owner's.
 
 ## 1. License decision and toolchain
 
@@ -197,7 +198,7 @@ host `touch event ... queued` and `... taken after`, program output):
   change, concurrently with the test (run 46672856053). Real keyboards' own
   behavior is in the phone procedure's manual checks.
 
-### 9.3 Defect D7 (MAJOR, open): letters lost when keys arrive milliseconds apart
+### 9.3 Defect D7 (MAJOR; fixed in §10.1): letters lost when keys arrive milliseconds apart
 
 - Symptom: typing 26 letters in one `adb shell input text` command lost one
   to three letters, or put one out of order, in most repetitions (runs
@@ -277,3 +278,102 @@ state that re-added the deleted skin tone. All three are D7.
 Not yet. Phase 3 (release signing, App Bundles, iOS) can start in
 parallel, but Phase 2 should not be declared closed while D7 is open and
 before the device tests have run once on an ARM64 phone with the procedure.
+
+## 10. Completion round (2026-12-02)
+
+### 10.1 D7: root cause and fix
+
+Root cause (§9.3): Ebitengine's `exp/textinput` Composer ends its session at
+every commit and reseeds its hidden EditText asynchronously; a seed computed
+before later keys were known overwrites them, and the next commit is
+computed as a difference against that stale copy. Two copies of the text,
+synchronized by diffs, is the defect; reapplying the reverted seed patch
+(`4714c5c`) would not remove it, and it was not reapplied.
+
+Fix (`6fccef8`, corrected by `69183fe`), in the mobile binding layer only;
+the language, the desktop drivers and Ebitengine are unchanged:
+
+- **One source of truth.** While a GUI text field has the focus, an
+  invisible EditText created by the generated activity holds its text. The
+  keyboard edits it as any Android text field. `exp/textinput` is no longer
+  used.
+- **Whole snapshots, never diffs.** After every settled change (text
+  watcher, selection, and the composing-only input connection operations)
+  the EditText reports text, selection and composing region in UTF-16; the
+  bridge (`cmd/ahdgui/ime.go`, engine-free) applies the newest one as is.
+- **Seeding only when needed.** Text goes to the EditText only when a field
+  takes the focus or the program changes the field's text; a tap moves only
+  the selection. Every request has a generation; snapshots from before the
+  latest text are dropped (the program's text wins, as on a desktop), those
+  after it change the text, only the latest generation moves the caret.
+- **Session lifecycle.** Losing the focus stops the EditText: composing is
+  finished, a last snapshot and `stopped` are reported, and the old field
+  keeps taking its snapshots until then. Showing another screen stops it
+  (`host.stopTextOnScreenChange`). Back with the keyboard open reports
+  `ended` and the field gives up the focus. Event queue: `host/text.go`.
+
+### 10.2 Defects found in this round
+
+| ID | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| D10 | MAJOR (data) | Run 46856604317, keyboard test 3/3: with the keyboard open, Home made the pause handler read `…😀👍` without the final `ö`. On focus the system keyboard marks the word at the caret as composing again; the first design (`6fccef8`) kept composing text out of the value. | `69183fe`: the value is the EditText's whole text, as on Android; the composing region is only underlined. Regression test `TestIMEBridgeRecomposingKeepsText` |
+| D11 | MINOR | Run 46856604317: `TestDocumentationBundleMatchesCanonicalDocs` failed; `docs/MOBILE.md` changed without regenerating the bundle | `e23bb60` |
+| I1 | infrastructure | Run 46861725463: the two exploratory `macos-15` jobs were never started ("not acquired by Runner of type hosted … capacity constraints") and were cancelled after 15 minutes; no test ran in them | re-run of those jobs, §10.4 |
+
+Behavior change from D10: a TextArea now shows the text being composed
+(without an underline) instead of hiding it until it is committed.
+
+### 10.3 Tests added
+
+| Test | Checks |
+| --- | --- |
+| `TestIMEBridgeFastKeysLoseNothing` | 26 keys applied 1, 3 or 26 per tick: all arrive in order, the text is given once |
+| `TestIMEBridgeRapidDeletion` | deletions across Turkish letters, an emoji with a skin tone and a surrogate pair |
+| `TestIMEBridgeUTF16Indices` | UTF-16 ↔ rune indices; an index inside a surrogate pair never splits it |
+| `TestIMEBridgeComposition`, `TestIMEBridgeRecomposingKeepsText` | composing text is part of the value and underlined; re-composing committed text keeps it |
+| `TestIMEBridgeFocusChangeKeepsText` | focus to another field while composing; in-flight snapshots reach the old field; the program reads the text at once |
+| `TestIMEBridgeCaretMove`, `TestIMEBridgeProgramChange`, `TestIMEBridgeLimits`, `TestIMEBridgeActions`, `TestIMEBridgeScreenChange`, `TestIMEBridgeUndo` | caret taps, program changes, field limits, Enter/Tab/Back, screen changes, undo |
+| `TestText*` (host) | generations, queue order, `ended` atomic with its event, bounded queue, stop on screen change |
+| `TestAndroidDeviceKeyboard` (extended) | a second field: composing text kept across a text-to-text focus move; 28 Delete keys in one command; the 26-letter check unchanged |
+
+No test was removed or loosened. The composition unit tests now expect the
+composing text in the value (D10); the device expectations only grew.
+
+### 10.4 CI evidence
+
+Run 46861725463 on `69183fe`:
+
+- Android job: `TestAndroidAPKContents` and the four device tests, `-count=3`:
+  GUI 3/3, Canvas 3/3, Keyboard 3/3, SQLite 3/3. Each keyboard repetition
+  wrote `save 7 name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz`,
+  `save 8 name=Aysşe Çığ ğüİı 😀` and `save 4 city=Konya`, and logged 0
+  calls on an inactive input connection.
+- Core tests and static checks, native build suite, Windows x64, macOS
+  ARM64 and x64, Linux ARM64, real windows under Xvfb and on Windows, nested
+  helper modules, targeted race coverage, MySQL 8.4, PostgreSQL 17/18:
+  success.
+- Exploratory `macos-15` jobs (re-run after I1): the ARM64 emulator probe
+  succeeded; the real-window job was still running when this was written
+  and is not counted until it finishes.
+
+Local (Linux x86-64, Go 1.26.4): `internal/build` ok (1300 s, CI timeout);
+`cmd/ahdgui` and `host` with `-race -shuffle=on` ok; `internal/mobile`,
+`internal/packaging` (including the APK build), `internal/initweb`,
+`cmd/ahdgraphics` ok.
+
+### 10.5 ARM64
+
+Unchanged from §9.4: no ARM64 phone or ARM64 emulator is reachable from
+this environment or from hosted CI, so no ARM64 code has run, and no ARM64
+result is reported as passing. The procedure
+([android-device-procedure.md](android-device-procedure.md)) runs the same
+device tests on a phone and adds two hand checks for this round (fast
+typing with held Backspace; a half-typed word kept when moving between
+fields).
+
+### 10.6 Readiness
+
+Phase 2 is complete on the x86_64 emulator; every CI job of run
+46861725463 that has finished is green (§10.4). It should be closed only after the procedure has run once on an
+ARM64 phone; that needs a phone and is the owner's decision. Phase 3
+(release signing, App Bundles, iOS) can start in parallel.
