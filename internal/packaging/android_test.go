@@ -362,9 +362,15 @@ func TestAndroidAppBundle(t *testing.T) {
 		java = filepath.Join(home, "bin", "java")
 	}
 	apks := filepath.Join(t.TempDir(), "universal.apks")
+	// bundletool takes passwords only as pass: or file:; a private file in
+	// the test's temporary folder keeps the password off the command line.
+	passwordFile := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(passwordFile, []byte(os.Getenv(mobile.KeystorePasswordVariable)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	command := exec.Command(java, "-jar", bundletool, "build-apks", "--bundle="+result.Application, "--output="+apks,
 		"--mode=universal", "--ks="+keystore, "--ks-key-alias="+alias,
-		"--ks-pass=env:"+mobile.KeystorePasswordVariable, "--key-pass=env:"+mobile.KeyPasswordVariable)
+		"--ks-pass=file:"+passwordFile, "--key-pass=file:"+passwordFile)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("bundletool build-apks: %v\n%s", err, output)
 	}
