@@ -353,8 +353,8 @@ Run 46861725463 on `69183fe`:
   helper modules, targeted race coverage, MySQL 8.4, PostgreSQL 17/18:
   success.
 - Exploratory `macos-15` jobs (re-run after I1): the ARM64 emulator probe
-  succeeded; the real-window job was still running when this was written
-  and is not counted until it finishes.
+  and the self-driven real-window job succeeded. The run's conclusion is
+  success: all 20 jobs green.
 
 Local (Linux x86-64, Go 1.26.4): `internal/build` ok (1300 s, CI timeout);
 `cmd/ahdgui` and `host` with `-race -shuffle=on` ok; `internal/mobile`,
@@ -373,7 +373,7 @@ fields).
 
 ### 10.6 Readiness
 
-Phase 2 is complete on the x86_64 emulator; every CI job of run
-46861725463 that has finished is green (§10.4). It should be closed only after the procedure has run once on an
+Phase 2 is complete on the x86_64 emulator; all 20 CI jobs of run
+46861725463 are green (§10.4). It should be closed only after the procedure has run once on an
 ARM64 phone; that needs a phone and is the owner's decision. Phase 3
 (release signing, App Bundles, iOS) can start in parallel.
