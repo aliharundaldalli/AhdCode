@@ -418,7 +418,10 @@ jobs:
         if: always()
         run: |
           mkdir -p "$RUNNER_TEMP/android-screenshots"
-          "$ANDROID_HOME/platform-tools/adb" logcat -d > "$RUNNER_TEMP/android-screenshots/logcat.txt" 2>&1 || true
+          # Without a running emulator adb would wait for a device forever.
+          if "$ANDROID_HOME/platform-tools/adb" get-state >/dev/null 2>&1; then
+            timeout 120 "$ANDROID_HOME/platform-tools/adb" logcat -d > "$RUNNER_TEMP/android-screenshots/logcat.txt" 2>&1 || true
+          fi
           cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/android-screenshots/" 2>/dev/null || true
 
       - name: Keep screenshots and logs for review
