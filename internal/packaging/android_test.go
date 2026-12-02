@@ -55,13 +55,13 @@ func TestAndroidPackageRules(t *testing.T) {
 			"unknown target":     "unknown Android target",
 			"desktop flags":      "do not apply to Android",
 			"bad id":             "cannot be an Android application id",
-			"id on desktop":      "apply only to Android targets",
+			"id on desktop":      "apply only to Android and iOS targets",
 			"unknown format":     "unknown --format",
 			"key, no release":    "add --release",
 			"release, no key":    "needs --keystore",
 			"debug bundle":       "needs --release",
 			"release hooks":      "test hooks cannot be built into a release",
-			"release on desktop": "apply only to Android targets",
+			"release on desktop": "apply only to Android and iOS targets",
 		}[name]
 		if !strings.Contains(text, want) {
 			t.Errorf("%s: %q lacks %q", name, text, want)

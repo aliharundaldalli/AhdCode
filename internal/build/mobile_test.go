@@ -25,7 +25,7 @@ window.wait()
 	if result.HasErrors() {
 		t.Fatal(result.Diagnostics)
 	}
-	workspace, failures := NewMobileWorkspace(result.Program)
+	workspace, failures := NewMobileWorkspace(result.Program, "Android")
 	if len(failures) != 0 {
 		t.Fatal(failures)
 	}

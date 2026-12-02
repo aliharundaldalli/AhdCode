@@ -56,7 +56,9 @@ usage:
                   [--target <os-arch>] [--helpers <folder>] [--console] [--web [--pwa]]
                   [--inprocess] [--app-id <id>] [--version-code <n>] [--version-name <text>]
                   [--release --keystore <file> --key-alias <alias>] [--format apk|aab]
-                                             make a desktop, Web or Android (--target android-arm64) package
+                  [--sign-identity <identity> --provisioning-profile <file>]
+                                             make a desktop, Web, Android (--target android-arm64)
+                                             or iOS (--target ios-arm64, ios-simulator) package
   ahdcode run   <entry.ahd> [-- <args>...]   compile and run
   ahdcode dev   [--https [--cert FILE --key FILE]] <entry.ahd>
                                             watch, rebuild, and restart on save
@@ -234,7 +236,8 @@ func runPackage(arguments []string, outputWriter, errorOutput io.Writer) int {
 	values := map[string]*string{"--name": &options.Name, "--output": &options.Output, "-o": &options.Output,
 		"--icon": &options.Icon, "--target": &options.Target, "--helpers": &options.Helpers,
 		"--app-id": &options.AppID, "--version-name": &options.VersionName,
-		"--format": &options.Format, "--keystore": &options.Keystore, "--key-alias": &options.KeyAlias}
+		"--format": &options.Format, "--keystore": &options.Keystore, "--key-alias": &options.KeyAlias,
+		"--sign-identity": &options.SignIdentity, "--provisioning-profile": &options.ProvisioningProfile}
 	versionCode := ""
 	values["--version-code"] = &versionCode
 	for index := 0; index < len(arguments); index++ {

@@ -43,6 +43,7 @@ import (
 	"ahdcode/internal/backend/golang"
 	"ahdcode/internal/build"
 	"ahdcode/internal/diagnostics"
+	"ahdcode/internal/mobile"
 	"ahdcode/internal/source"
 )
 
@@ -85,6 +86,15 @@ type Options struct {
 	// Format is "apk" (the default) or "aab" (an Android App Bundle, with
 	// Release).
 	Format string
+	// SignIdentity and ProvisioningProfile sign an ios-arm64 build (a code
+	// signing identity in the keychain and its .mobileprovision file).
+	SignIdentity, ProvisioningProfile string
+	// IOSTestHooks builds the test-only URL handler into an iOS build; only
+	// Simulator tests set it, never with Release.
+	IOSTestHooks bool
+	// iosUnsigned leaves an ios-arm64 build unsigned; only the test that
+	// checks the device link sets it.
+	iosUnsigned bool
 }
 
 // Result describes a finished application.
@@ -268,13 +278,25 @@ func Package(options Options) Result {
 		options.Target = HostTarget()
 	}
 	if isAndroidTarget(options.Target) {
+		if options.SignIdentity != "" || options.ProvisioningProfile != "" {
+			return fail("--sign-identity and --provisioning-profile apply only to iOS targets")
+		}
 		return packageAndroid(options, result)
 	}
+	if isIOSTarget(options.Target) {
+		if _, known := mobile.IOSTargets[options.Target]; !known {
+			return fail("unknown iOS target %q; use ios-arm64 (iPhone and iPad) or ios-simulator", options.Target)
+		}
+		return packageIOS(options, result)
+	}
 	if options.AppID != "" || options.VersionCode != 0 || options.VersionName != "" {
-		return fail("--app-id, --version-code and --version-name apply only to Android targets")
+		return fail("--app-id, --version-code and --version-name apply only to Android and iOS targets")
 	}
 	if options.Release || options.Format != "" || options.Keystore != "" || options.KeyAlias != "" {
-		return fail("--release, --format, --keystore and --key-alias apply only to Android targets")
+		return fail("--release, --format, --keystore and --key-alias apply only to Android and iOS targets")
+	}
+	if options.SignIdentity != "" || options.ProvisioningProfile != "" {
+		return fail("--sign-identity and --provisioning-profile apply only to iOS targets")
 	}
 	target, known := Targets[options.Target]
 	if !known {

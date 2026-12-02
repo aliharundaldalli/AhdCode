@@ -1,0 +1,56 @@
+name: iOS
+
+# iOS builds need macOS with Xcode. Simulator applications are built,
+# inspected and run here; device (arm64) builds are compiled and linked
+# but not signed: CI holds no Apple signing identity, and no iPhone or iPad
+# is attached. What runs where is recorded in docs/qa/v3.0/phase-3.md.
+on:
+  push:
+    branches: [ 'feature/v3.0-mobile', 'feature/v3.0-ios-wip' ]
+  workflow_dispatch:
+
+jobs:
+  ios:
+    name: iOS (Simulator and device link)
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Show Xcode and the Simulator runtimes
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+          go run ./cmd/ahdcode doctor mobile
+
+      - name: Unit tests of the mobile builds
+        run: go test -count=1 ./internal/mobile
+
+      - name: Build iOS applications and check their contents
+        env:
+          AHDCODE_TEST_IOS: "1"
+        run: go test -count=1 -v -timeout 40m -run 'TestIOS(SimulatorAppContents|DeviceLink|PackageRules)' ./internal/packaging
+
+      - name: Run the applications in the Simulator
+        env:
+          AHDCODE_TEST_IOS: "1"
+          AHDCODE_TEST_IOS_SIMULATOR: "1"
+          AHDCODE_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/ios-screenshots
+        run: go test -count=1 -v -timeout 40m -run 'TestIOSSimulator(Keyboard|SQLite)' ./internal/packaging
+
+      - name: Keep screenshots for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: ${{ runner.temp }}/ios-screenshots
+          if-no-files-found: ignore

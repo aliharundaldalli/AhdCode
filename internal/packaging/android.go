@@ -88,7 +88,7 @@ func packageAndroid(options Options, result Result) Result {
 	if compiled.HasErrors() || compiled.Program == nil {
 		return result
 	}
-	workspace, failures := build.NewMobileWorkspace(compiled.Program)
+	workspace, failures := build.NewMobileWorkspace(compiled.Program, "Android")
 	if len(failures) != 0 {
 		result.Diagnostics = append(result.Diagnostics, failures...)
 		return result

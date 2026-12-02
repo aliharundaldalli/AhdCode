@@ -135,21 +135,23 @@ func TextAction(generation int64, action string) { host.TextAction(generation, a
 // program for a phone and writes it as a library workspace. Only a program
 // with a GUI Window or a Graphics Canvas can be a phone application, and it
 // may use only the modules that run in-process.
-func NewMobileWorkspace(program *backend.GeneratedProgram) (*Workspace, []diagnostics.Diagnostic) {
+//
+// platform names the system in messages, such as "Android" or "iOS".
+func NewMobileWorkspace(program *backend.GeneratedProgram, platform string) (*Workspace, []diagnostics.Diagnostic) {
 	if program == nil {
 		return nil, []diagnostics.Diagnostic{workspaceFailure("no program to build")}
 	}
 	if !program.RequiresGUI && !program.RequiresGraphics {
 		return nil, []diagnostics.Diagnostic{{
 			Code: backend.CodeInProcessUnsupported, Severity: diagnostics.SeverityError,
-			Message: "an Android application needs a GUI Window or a Graphics Canvas; this program uses neither",
+			Message: "an " + platform + " application needs a GUI Window or a Graphics Canvas; this program uses neither",
 			Hint:    "open a Window with GUI.window or a Canvas with Graphics.open",
 		}}
 	}
 	linked, failures := configureInProcess(program, Options{InProcess: true, InProcessGUI: true})
 	if len(failures) != 0 {
 		for index := range failures {
-			failures[index].Message = strings.Replace(failures[index].Message, "--inprocess cannot build this program", "an Android application cannot use this program", 1)
+			failures[index].Message = strings.Replace(failures[index].Message, "--inprocess cannot build this program", "an "+platform+" application cannot use this program", 1)
 			failures[index].Hint = strings.Replace(failures[index].Hint, "build without --inprocess; in this release", "in this release", 1)
 		}
 		return nil, failures
