@@ -430,7 +430,9 @@ func (s *simulator) hook(op string, values url.Values) {
 	s.t.Helper()
 	command := "ahdcode-test://" + op
 	if len(values) > 0 {
-		command += "?" + values.Encode()
+		// Spaces as %20: the application reads the query with
+		// NSURLComponents, which does not take "+" for a space.
+		command += "?" + strings.ReplaceAll(values.Encode(), "+", "%20")
 	}
 	container := strings.TrimSpace(s.xcrun("get_app_container", s.udid, s.app, "data"))
 	path := filepath.Join(container, "tmp", "ahdcode-test-command")
