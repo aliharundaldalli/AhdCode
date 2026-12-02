@@ -177,7 +177,7 @@ func TestBuildIOSRunsEveryStepInOrder(t *testing.T) {
 		if got := strings.Join(steps, "|"); got != want {
 			t.Errorf("%s steps\n%s\nwant\n%s", target, got, want)
 		}
-		wantBind, wantSlice := "iossimulator 15.0", "ios-arm64_x86_64-simulator"
+		wantBind, wantSlice := "ios 15.0", "ios-arm64_x86_64-simulator"
 		if target == "ios-arm64" {
 			wantBind, wantSlice = "ios 15.0", "ios-arm64"
 			if data, _ := os.ReadFile(filepath.Join(work, "Payload", "Notes.app", "embedded.mobileprovision")); string(data) != "profile" {

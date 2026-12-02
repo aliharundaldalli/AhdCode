@@ -24,7 +24,10 @@ var IOSTargets = map[string]struct {
 	Arches     []string
 }{
 	"ios-arm64":     {"ios", "iphoneos", "iPhoneOS", []string{"arm64"}},
-	"ios-simulator": {"iossimulator", "iphonesimulator", "iPhoneSimulator", []string{"arm64", "x86_64"}},
+	// ebitenmobile accepts only "ios" (it loads packages for darwin only
+	// under that name); its xcframework holds both the device and the
+	// Simulator slices, and the build picks the Simulator one.
+	"ios-simulator": {"ios", "iphonesimulator", "iPhoneSimulator", []string{"arm64", "x86_64"}},
 }
 
 // IOSDeploymentTarget is the oldest iOS AhdCode applications run on: the
