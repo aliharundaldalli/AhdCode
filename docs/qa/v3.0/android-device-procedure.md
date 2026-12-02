@@ -84,6 +84,8 @@ go run ./cmd/ahdcode package internal/packaging/testdata/android/keyboard_app.ah
 | 3 | Type with a composing keyboard (Gboard Japanese or Chinese, or word suggestions) | Composing text appears underlined; choosing a candidate replaces it |
 | 4 | Insert an emoji from the keyboard; press Backspace once | One emoji is removed whole |
 | 5 | Tap Save | `adb logcat -s GoLog` shows `save 1 name=...` with exactly what you typed |
+| 5a | Tap the cyan field; type a word fast with two thumbs; hold Backspace until about half is gone; tap Save | Every letter typed appears, in order; exactly the deleted letters are gone; `save N name=...` matches the screen |
+| 5b | In the yellow field start a word with suggestions on (do not choose one); tap the cyan field; tap Save | The started word stays in the yellow field (`save N city=...`); the keyboard stays open while moving between the fields |
 | 6 | Rotate the phone (rotation unlocked) | The screen is laid out again; the text is kept |
 | 7 | Press Home, come back | `paused` and `resumed` in the log; the text is kept |
 | 8 | Tap Save quickly five times; hold it for two seconds | Six more saves, each once; the held one when you lift the finger |

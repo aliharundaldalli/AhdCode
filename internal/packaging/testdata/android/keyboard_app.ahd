@@ -1,8 +1,8 @@
 bring GUI
 from GUI bring (Window, Container, Label, Button, TextInput)
 
-// The Android keyboard test: a TextInput (cyan) edited with the on-screen
-// keyboard, and a Button (magenta) that writes what was typed.
+// The Android keyboard test: two TextInputs (cyan and yellow) edited with the
+// on-screen keyboard, and a Button (magenta) that writes what was typed.
 saves: Int := 0
 pauses: Int := 0
 window: Window := GUI.window(title: "Keyboard test", width: 360, height: 400)
@@ -12,10 +12,15 @@ name: TextInput := form.textInput(placeholder: "type here")
 name.setBackground("#00FFFF")
 save: Button := form.button("Save")
 save.setBackground("#FF00FF")
+form.label("City")
+city: TextInput := form.textInput(placeholder: "city")
+city.setBackground("#FFFF00")
 saved: Function := () -> Nothing uses [@saves] {
     name: Global TextInput
+    city: Global TextInput
     saves = saves + 1
     write("save {saves} name={name.text()}")
+    write("save {saves} city={city.text()}")
 }
 paused: Function := () -> Nothing uses [@pauses] {
     name: Global TextInput

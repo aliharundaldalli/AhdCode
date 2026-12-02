@@ -12,6 +12,8 @@ Added: `GUI.onPause` and `GUI.onResume` register the application's pause and res
 
 Added (development): `ahdcode package --target android-arm64` (and `android-x64` for the emulator) builds an Android APK from a program with a GUI Window or a Graphics Canvas, signed with the Android debug key; Windows become screens, a tap is a click, Back closes the top screen, the system's pause and resume reach `GUI.onPause`/`GUI.onResume`, and the program runs in the application's private folder. The Android SDK and NDK are not included and must be installed separately. See [Mobile](docs/MOBILE.md).
 
+Added (development): on Android, a focused TextInput, PasswordInput or TextArea is edited through an invisible Android text field that holds its text, so the on-screen keyboard's typing, deletions, corrections and composing text reach the field whole and in order, however fast keys arrive; desktops are unaffected. See [Mobile](docs/MOBILE.md).
+
 Changed: the GUI and Graphics window drivers read the first finger on a touch screen as the pointer; desktops report no touches, so desktop behavior is unchanged.
 
 Changed: the `ahdgui` helper is split into an engine-independent core and its Ebitengine window driver, and each Window now has its own font faces; helper behavior is unchanged. See the [v3.0 GUI engine decision](docs/plans/v3.0-gui-engine-decision.md).

@@ -522,16 +522,291 @@ import android.content.Context;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.TextWatcher;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import ` + id + `.ahdmobile.Ahdmobile;
 import ` + id + `.ahdmobile.EbitenView;
+import ` + id + `.ahdmobile.TextInput;
 
 public class MainActivity extends Activity {
     private EbitenView view;
+    private Field field;
+
+    // Field is the platform text field of the focused GUI text field. While a
+    // GUI field has the focus, this transparent EditText holds its text and
+    // is the one copy the on-screen keyboard edits: typing, deleting,
+    // corrections and composing all happen here, as in any Android text
+    // field. After every change it reports the whole field (text, selection,
+    // composing region) to the program, which shows it; the program gives it
+    // text only when a field takes the focus or the program itself changes
+    // the text. Every report carries the generation of the program's latest
+    // request, so the program can tell reports made before that request from
+    // those made after it.
+    static final class Field extends EditText implements TextInput {
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final View screen;
+        private long generation; // 0 while no GUI field is being edited
+        private boolean seeding;
+        private boolean reportPosted;
+        private boolean hidePending;
+        private String lastText;
+        private long lastGeneration = -1;
+        private int lastAnchor = -1, lastCaret = -1, lastStart = -1, lastEnd = -1;
+
+        Field(Context context, View screen) {
+            super(context);
+            this.screen = screen;
+            setAlpha(0f);
+            setBackground(null);
+            setFocusableInTouchMode(true);
+            setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+            if (Build.VERSION.SDK_INT >= 26) {
+                setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+            }
+            addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { scheduleReport(); }
+            });
+            setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override
+                public boolean onEditorAction(TextView v, int action, KeyEvent event) {
+                    if (generation != 0 && (event == null || event.getAction() == KeyEvent.ACTION_DOWN)) {
+                        report();
+                        Ahdmobile.textAction(generation, "enter");
+                    }
+                    return true;
+                }
+            });
+        }
+
+        // A report waits until the operation that changed the field is
+        // complete (an input method edit changes the text, then its
+        // composing region), so every report is a whole, settled state.
+        private void scheduleReport() {
+            if (seeding || reportPosted) {
+                return;
+            }
+            reportPosted = true;
+            main.post(new Runnable() {
+                @Override public void run() { reportPosted = false; report(); }
+            });
+        }
+
+        private void report() {
+            if (generation == 0) {
+                return;
+            }
+            Editable e = getText();
+            String text = e.toString();
+            int length = text.length();
+            int anchor = Math.min(Math.max(Selection.getSelectionStart(e), 0), length);
+            int caret = Math.min(Math.max(Selection.getSelectionEnd(e), 0), length);
+            int start = BaseInputConnection.getComposingSpanStart(e);
+            int end = BaseInputConnection.getComposingSpanEnd(e);
+            if (start < 0 || end < 0) {
+                start = 0;
+                end = 0;
+            } else if (start > end) {
+                int swap = start; start = end; end = swap;
+            }
+            if (generation == lastGeneration && text.equals(lastText) && anchor == lastAnchor && caret == lastCaret
+                && start == lastStart && end == lastEnd) {
+                return;
+            }
+            lastGeneration = generation; lastText = text; lastAnchor = anchor; lastCaret = caret;
+            lastStart = start; lastEnd = end;
+            Ahdmobile.textState(generation, text, anchor, caret, start, end);
+        }
+
+        @Override
+        protected void onSelectionChanged(int selStart, int selEnd) {
+            super.onSelectionChanged(selStart, selEnd);
+            if (main != null) {
+                scheduleReport();
+            }
+        }
+
+        // Some input method operations change only the composing region;
+        // report after them too.
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            InputConnection connection = super.onCreateInputConnection(outAttrs);
+            if (connection == null) {
+                return null;
+            }
+            return new InputConnectionWrapper(connection, false) {
+                @Override public boolean finishComposingText() { boolean done = super.finishComposingText(); scheduleReport(); return done; }
+                @Override public boolean setComposingRegion(int start, int end) { boolean done = super.setComposingRegion(start, end); scheduleReport(); return done; }
+                @Override public boolean setComposingText(CharSequence text, int position) { boolean done = super.setComposingText(text, position); scheduleReport(); return done; }
+                @Override public boolean commitText(CharSequence text, int position) { boolean done = super.commitText(text, position); scheduleReport(); return done; }
+                @Override public boolean deleteSurroundingText(int before, int after) { boolean done = super.deleteSurroundingText(before, after); scheduleReport(); return done; }
+                @Override public boolean endBatchEdit() { boolean done = super.endBatchEdit(); scheduleReport(); return done; }
+            };
+        }
+
+        // Taps belong to the program's screen, under this field.
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            return false;
+        }
+
+        @Override
+        public boolean onKeyDown(int keyCode, KeyEvent event) {
+            if (keyCode == KeyEvent.KEYCODE_TAB && generation != 0) {
+                report();
+                Ahdmobile.textAction(generation, event.isShiftPressed() ? "backtab" : "tab");
+                return true;
+            }
+            return super.onKeyDown(keyCode, event);
+        }
+
+        // Back while the keyboard is shown is the user closing it: the GUI
+        // field gives up the focus; the screen stays.
+        @Override
+        public boolean onKeyPreIme(int keyCode, KeyEvent event) {
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP && generation != 0 && keyboardShown()) {
+                long ended = generation;
+                BaseInputConnection.removeComposingSpans(getText());
+                report();
+                generation = 0;
+                Ahdmobile.textAction(ended, "ended");
+                release();
+                return true;
+            }
+            return super.onKeyPreIme(keyCode, event);
+        }
+
+        private boolean keyboardShown() {
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsets insets = getRootWindowInsets();
+                return insets != null && insets.isVisible(WindowInsets.Type.ime());
+            }
+            return true;
+        }
+
+        private InputMethodManager keyboard() {
+            return (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+        }
+
+        void showKeyboard() {
+            if (generation != 0 && hasWindowFocus()) {
+                keyboard().showSoftInput(this, 0);
+            }
+        }
+
+        // release hides the keyboard and gives the key focus back to the
+        // program's screen.
+        private void release() {
+            keyboard().hideSoftInputFromWindow(getWindowToken(), 0);
+            clearFocus();
+            screen.requestFocus();
+        }
+
+        private static int kindType(String kind) {
+            switch (kind) {
+                case "password":
+                    return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
+                case "area":
+                    return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                default:
+                    return InputType.TYPE_CLASS_TEXT;
+            }
+        }
+
+        private static int clamp(long index, int length) {
+            return (int) Math.min(Math.max(index, 0), length);
+        }
+
+        // The TextInput methods are called by the program on its own thread;
+        // they act on this thread, in call order.
+        @Override
+        public void start(final long next, final String text, final long anchor, final long caret, final String kind) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    generation = next;
+                    hidePending = false;
+                    seeding = true;
+                    int type = kindType(kind);
+                    if (getInputType() != type) {
+                        setInputType(type);
+                    }
+                    setText(text);
+                    Selection.setSelection(getText(), clamp(anchor, text.length()), clamp(caret, text.length()));
+                    seeding = false;
+                    if (!hasFocus()) {
+                        requestFocus();
+                    }
+                    showKeyboard();
+                    report();
+                }
+            });
+        }
+
+        @Override
+        public void select(final long next, final long anchor, final long caret) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (generation == 0) {
+                        return;
+                    }
+                    generation = next;
+                    int length = getText().length();
+                    Selection.setSelection(getText(), clamp(anchor, length), clamp(caret, length));
+                    showKeyboard();
+                    report();
+                }
+            });
+        }
+
+        @Override
+        public void stop(final long stopped) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (generation != stopped) {
+                        return;
+                    }
+                    // What was being composed is kept, as committed text.
+                    BaseInputConnection.removeComposingSpans(getText());
+                    report();
+                    generation = 0;
+                    Ahdmobile.textAction(stopped, "stopped");
+                    // The keyboard stays when the program gives the field
+                    // new text at once (the focus moved to another field).
+                    hidePending = true;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (hidePending && generation == 0) {
+                                hidePending = false;
+                                release();
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
 
     // ScreenView reports every touch event to the program's window loop, in
     // order, before Ebitengine sees it. The loop takes them as a queue, so no
@@ -602,9 +877,12 @@ public class MainActivity extends Activity {
         }
         Ahdmobile.start(getFilesDir().getAbsolutePath(), getCacheDir().getAbsolutePath());` + call + `
         view = new ScreenView(this);
+        field = new Field(this, view);
         FrameLayout root = new FrameLayout(this);
         root.addView(view, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(field, new FrameLayout.LayoutParams(1, 1));
+        Ahdmobile.setTextInput(field);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             @SuppressWarnings("deprecation")
@@ -635,6 +913,16 @@ public class MainActivity extends Activity {
         super.onResume();
         view.resumeGame();
         Ahdmobile.onResume();
+    }
+
+    // The keyboard can be shown only while the window has the focus; show
+    // it again when the focus comes back (from the background, a dialog).
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && field != null) {
+            field.showKeyboard();
+        }
     }
 
     @Override

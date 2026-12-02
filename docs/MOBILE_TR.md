@@ -83,16 +83,18 @@ Dil değişmez. Aynı program masaüstü ve Android için derlenir.
   iletilir; ne kadar kısa olursa olsun hiçbir dokunuş kaybolmaz, uzun basış
   parmak kalktığı ana kadar sürer; Button parmak kalkınca tıklanır.
 - **Klavye.** TextInput, PasswordInput ya da TextArea'ya dokunmak telefonun
-  ekran klavyesini açar ve ekran klavyenin üstüne yeniden yerleşir. Yazma,
-  silme, klavyenin düzeltmeleri ve birleştirilen metin (seçilene kadar
-  imleçte altı çizili gösterilir) alana ulaşır; odak değişince klavyenin
-  birleştirmekte olduğu metin korunur. Klavyeyi kapatmak (Geri) alanın
-  odağını alır, ekranı kapatmaz. Donanım klavyesi de yazar. TextArea,
-  birleştirilen metni commit edilene kadar göstermez. **Bilinen hata D7:**
-  birkaç milisaniye arayla gelen tuşlar (basılı tutulan bir donanım tuşu,
-  klavye gibi çalışan bir barkod okuyucu) bir harfi kaybedebilir ya da yerini
-  değiştirebilir; insan hızında yazma etkilenmez. Bkz.
-  [QA raporu](qa/v3.0/phase-2.md#93-defect-d7-major-open-letters-lost-when-keys-arrive-milliseconds-apart).
+  ekran klavyesini açar ve ekran klavyenin üstüne yeniden yerleşir. Alan
+  odaktayken metnini görünmez bir Android metin alanı tutar; klavye onu
+  herhangi bir Android metin alanını düzenlediği gibi düzenler ve alan her
+  değişiklikten sonra o metin alanında ne varsa tam olarak onu gösterir.
+  Yazma, silme, klavyenin düzeltmeleri ve birleştirilen metin (seçilene kadar
+  imleçte altı çizili gösterilir) tuşlar ne kadar hızlı gelirse gelsin alana
+  sırasıyla ulaşır. Odak değişince klavyenin birleştirmekte olduğu metin
+  korunur. Klavyeyi kapatmak (Geri) alanın odağını alır, ekranı kapatmaz.
+  Donanım klavyesi de yazar. TextArea, birleştirilen metni commit edilene
+  kadar göstermez. PasswordInput klavyeye bir parola tuttuğunu bildirir;
+  klavye ondan öğrenmez ve öneri sunmaz. Program, düzenlenmekte olan bir
+  alanın metnini değiştirirse masaüstünde olduğu gibi programın metni geçer.
 - **Duraklatma ve devam.** `GUI.onPause` ve `GUI.onResume`, uygulama arka
   plana gidip geri geldiğinde çalışır (bkz.
   [GUI](GUI_TR.md)). Duraklatma işleyicisinde kaydedin ya da commit edin:
@@ -119,7 +121,7 @@ hangi commit'in hangi testi geçtiği
 | APK bir AArch64 ve bir x86-64 kütüphanesi içerir; her biri yalnızca Android sistem kütüphanelerine ihtiyaç duyar, 16 KiB sayfalara hizalıdır, sıkıştırılmadan ve sayfa hizalı saklanır; manifest, imza ve hizalama doğrulanır | `TestAndroidAPKContents` |
 | GUI programı başlar, dokunuşlar güvenli alan içindeki doğru kontrollere ulaşır, art arda hızlı dokunuşlar ve uzun basış doğru sayıda tıklar, Home ve geri dönüş birer kez duraklatır ve devam ettirir, Geri önce ikinci ekranı sonra programı kapatır, uygulama biter | `TestAndroidDeviceGUI` (x86_64 emülatör, Android 15) |
 | Canvas oranını korur; dokunuşlar Canvas koordinatlarını bildirir, art arda beş dokunuş ve arka plandan dönüşten sonra da | `TestAndroidDeviceCanvas` |
-| Ekran klavyesi açılır ve ekran üstüne yerleşir; yazma, silme, Türkçe harfler, emoji, birleştirilen metin; Geri yalnızca klavyeyi kapatır; metin döndürme ve arka plan sonrasında korunur | `TestAndroidDeviceKeyboard` |
+| Ekran klavyesi açılır ve ekran üstüne yerleşir; yazma, silme, Türkçe harfler, emoji, birleştirilen metin; odak başka alana geçince birleştirilen metin korunur; Geri yalnızca klavyeyi kapatır; metin döndürme ve arka plan sonrasında korunur; birkaç milisaniye arayla yazılan 26 harf ve silinen 28 karakterde kayıp ya da sıra bozulması yoktur | `TestAndroidDeviceKeyboard` |
 | SQLite'a commit edilen satırlar sürecin öldürülmesinden sonra kalır | `TestAndroidDeviceSQLite` |
 
 ## Henüz doğrulanmayanlar

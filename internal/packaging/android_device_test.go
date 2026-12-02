@@ -699,6 +699,21 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.tap("save", magenta)
 	d.expect("save 3 name=Aysşe Çığ ğüİı 😀👍ö")
 
+	// Moving the focus from one text field to another while composing:
+	// the composed text stays in the field it was composed in.
+	d.forget()
+	d.tapEnd("city", yellow)
+	d.traced("ime session for field")
+	d.imeTest("commit", "Kon")
+	d.imeTest("compose", "ya")
+	d.traced("ime composition 2 bytes")
+	d.forget()
+	d.tapEnd("input", cyan)
+	d.traced("ime session for field")
+	d.tap("save", magenta)
+	d.expect("save 4 name=Aysşe Çığ ğüİı 😀👍ö")
+	d.expect("save 4 city=Konya")
+
 	for _, keyboard := range keyboards {
 		d.shell("ime", "enable", keyboard)
 	}
@@ -732,7 +747,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	d.tap("save", magenta)
-	d.expect("save 4 name=Aysşe Çığ ğüİı 😀👍ö")
+	d.expect("save 5 name=Aysşe Çığ ğüİı 😀👍ö")
 	d.shell("settings", "put", "system", "user_rotation", "0")
 
 	// Background with the keyboard open: the pause handler sees the text,
@@ -744,12 +759,12 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	d.launch()
 	d.expect("resumed")
 	d.tap("save", magenta)
-	d.expect("save 5 name=Aysşe Çığ ğüİı 😀👍ö")
+	d.expect("save 6 name=Aysşe Çığ ğüİı 😀👍ö")
 
-	// Typing with the keyboard open: 26 letters, each committed separately,
-	// every commit starting a new input method session. Every character
-	// must arrive, in order. In run 46687976364 one or two of 26 were lost,
-	// with the commits about 220 ms apart, a person's typing speed.
+	// Typing fast with the keyboard open: 26 letters in one command, a few
+	// milliseconds apart. Every character must arrive, in order (defect D7:
+	// before the platform text field, runs 46687976364 and 46704420562 lost
+	// or reordered letters here).
 	d.tapEnd("input", cyan)
 	d.waitKeyboard(true)
 	time.Sleep(time.Second)
@@ -766,7 +781,18 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	}
 	d.mu.Unlock()
 	t.Logf("calls on an inactive input connection while typing: %d\n%s", len(inactive), strings.Join(inactive, "\n"))
-	d.expect("save 6 name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
+	d.expect("save 7 name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
+
+	// Deleting fast: 28 Delete keys in one command remove the 26 letters,
+	// "ö" and the "👍" surrogate pair, and nothing else.
+	d.tapEnd("input", cyan)
+	d.waitKeyboard(true)
+	time.Sleep(time.Second)
+	d.shell("input", "keyevent", strings.TrimSpace(strings.Repeat("KEYCODE_DEL ", 28)))
+	time.Sleep(2 * time.Second)
+	d.tap("save", magenta)
+	d.expect("save 8 name=Aysşe Çığ ğüİı 😀")
+	d.expect("save 8 city=Konya")
 
 	// Back with the keyboard closed closes the screen and ends the program.
 	if d.keyboardShown() {
@@ -774,7 +800,7 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 		d.waitKeyboard(false)
 	}
 	d.key("KEYCODE_BACK")
-	d.expect("closed name=Aysşe Çığ ğüİı 😀👍öabcdefghijklmnopqrstuvwxyz")
+	d.expect("closed name=Aysşe Çığ ğüİı 😀")
 	d.expectExit()
 }
 

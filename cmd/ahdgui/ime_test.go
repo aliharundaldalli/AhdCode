@@ -3,21 +3,171 @@ package main
 import (
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
-func imeModel(t *testing.T, kind, value string) (*model, int64) {
+// fakeField plays the platform's text field: it holds UTF-16 text, a
+// selection and a composing region, as an Android EditText does. Commands
+// from the GUI (start, select, stop) wait in posted until run applies them,
+// as they wait for the platform's thread; keyboard operations change the
+// field at once. Every change queues a snapshot.
+type fakeField struct {
+	units            []uint16
+	anchor, caret    int
+	compStart        int
+	compEnd          int
+	generation       int64
+	activeGeneration int64 // what the GUI side last asked for (host.TextActive)
+	nextGeneration   int64
+	kind             string
+	posted           []func()
+	events           []textEvent
+	starts, selects  int
+	stops            []int64
+	shown            bool
+}
+
+func (f *fakeField) start(value string, anchor, caret int, kind string) int64 {
+	f.nextGeneration++
+	generation := f.nextGeneration
+	f.activeGeneration = generation
+	f.starts++
+	f.posted = append(f.posted, func() {
+		f.units = utf16.Encode([]rune(value))
+		f.anchor, f.caret, f.compStart, f.compEnd = anchor, caret, -1, -1
+		f.generation, f.kind, f.shown = generation, kind, true
+		f.report()
+	})
+	return generation
+}
+
+func (f *fakeField) selectRange(anchor, caret int) int64 {
+	if f.activeGeneration == 0 {
+		return 0
+	}
+	f.nextGeneration++
+	generation := f.nextGeneration
+	f.activeGeneration = generation
+	f.selects++
+	f.posted = append(f.posted, func() {
+		f.generation = generation
+		f.anchor, f.caret = min(anchor, len(f.units)), min(caret, len(f.units))
+		f.report()
+	})
+	return generation
+}
+
+func (f *fakeField) stop(generation int64) {
+	if f.activeGeneration != generation || generation == 0 {
+		return
+	}
+	f.activeGeneration = 0
+	f.stops = append(f.stops, generation)
+	f.posted = append(f.posted, func() {
+		f.compStart, f.compEnd = -1, -1
+		f.report()
+		f.events = append(f.events, textEvent{generation: f.generation, action: "stopped"})
+		f.generation, f.shown = 0, false
+	})
+}
+
+func (f *fakeField) active() int64 { return f.activeGeneration }
+
+func (f *fakeField) next() (textEvent, bool) {
+	if len(f.events) == 0 {
+		return textEvent{}, false
+	}
+	event := f.events[0]
+	f.events = f.events[1:]
+	return event, true
+}
+
+// run applies the GUI's commands on the "platform thread".
+func (f *fakeField) run() {
+	for len(f.posted) > 0 {
+		command := f.posted[0]
+		f.posted = f.posted[1:]
+		command()
+	}
+}
+
+func (f *fakeField) report() {
+	if f.generation == 0 {
+		return
+	}
+	f.events = append(f.events, textEvent{generation: f.generation, text: string(utf16.Decode(f.units)),
+		anchor: f.anchor, caret: f.caret, composeStart: max(f.compStart, 0), composeEnd: max(f.compEnd, 0)})
+}
+
+func (f *fakeField) replace(start, end int, text string) {
+	inserted := utf16.Encode([]rune(text))
+	units := append(append(append([]uint16(nil), f.units[:start]...), inserted...), f.units[end:]...)
+	f.units = units
+	f.caret, f.anchor = start+len(inserted), start+len(inserted)
+}
+
+// commit types text over the composing region or the selection.
+func (f *fakeField) commit(text string) {
+	start, end := min(f.anchor, f.caret), max(f.anchor, f.caret)
+	if f.compStart >= 0 {
+		start, end = f.compStart, f.compEnd
+	}
+	f.replace(start, end, text)
+	f.compStart, f.compEnd = -1, -1
+	f.report()
+}
+
+// compose replaces the composing region (or the selection) with text and
+// marks it as composing.
+func (f *fakeField) compose(text string) {
+	start, end := min(f.anchor, f.caret), max(f.anchor, f.caret)
+	if f.compStart >= 0 {
+		start, end = f.compStart, f.compEnd
+	}
+	f.replace(start, end, text)
+	f.compStart, f.compEnd = start, start+len(utf16.Encode([]rune(text)))
+	f.report()
+}
+
+// backspace deletes count UTF-16 units before the caret (as
+// deleteSurroundingText does) or the selection.
+func (f *fakeField) backspace(count int) {
+	start, end := min(f.anchor, f.caret), max(f.anchor, f.caret)
+	if start == end {
+		start = max(end-count, 0)
+	}
+	f.replace(start, end, "")
+	f.compStart, f.compEnd = -1, -1
+	f.report()
+}
+
+func (f *fakeField) text() string { return string(utf16.Decode(f.units)) }
+
+// bridgeModel is a model with two text fields and a password field, the
+// first focused, and a bridge on a fake platform field.
+func bridgeModel(t *testing.T, value string) (*session, *textBridge, *fakeField, int64, int64) {
 	t.Helper()
 	m := newModel("t", 400, 300, fixedMeasure)
 	root := mustAdd(t, m, 0, kindColumn, "")
-	id := mustAdd(t, m, root, kind, "")
-	if err := m.setText(id, value); err != nil {
+	first := mustAdd(t, m, root, kindTextInput, "")
+	second := mustAdd(t, m, root, kindTextInput, "")
+	if err := m.setText(first, value); err != nil {
 		t.Fatal(err)
 	}
 	m.mu.Lock()
 	m.layout()
-	m.focus = id
+	m.focus = first
+	m.widgets[first].caret = len([]rune(value))
+	m.widgets[first].anchor = m.widgets[first].caret
 	m.mu.Unlock()
-	return m, id
+	field := &fakeField{}
+	return &session{model: m}, &textBridge{platform: field}, field, first, second
+}
+
+// tick is one window-loop tick: receive, then taps (none), then update.
+func tick(s *session, b *textBridge) bool {
+	b.receive()
+	return b.update(s)
 }
 
 func fieldText(m *model, id int64) (string, int) {
@@ -26,131 +176,328 @@ func fieldText(m *model, id int64) (string, int) {
 	return string(m.widgets[id].text), m.widgets[id].caret
 }
 
-// A session sees the whole value of a one-line field and the caret's line
-// of a TextArea; a password field shows nothing to the input method.
-func TestIMESessionText(t *testing.T) {
-	m, id := imeModel(t, kindTextInput, "Ayşe Kaya")
+func shown(m *model, id int64) (string, int, int) {
 	m.mu.Lock()
-	m.widgets[id].caret, m.widgets[id].anchor = 4, 0 // a selection collapses
-	m.mu.Unlock()
-	session, ok := m.imeFocus()
-	if !ok || session.id != id || session.before != "Ayşe" || session.after != " Kaya" || session.start != 0 || session.end != 9 {
-		t.Fatalf("text input session %+v %v", session, ok)
+	defer m.mu.Unlock()
+	text, _, from, to := m.shownText(m.widgets[id])
+	return string(text), from, to
+}
+
+// Focusing a field gives the platform field the whole value with the caret
+// in UTF-16 units; it is the only time the text is given unless the program
+// changes it.
+func TestIMEBridgeSeedsOnFocusOnly(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "Ay😀")
+	if !tick(s, b) || f.starts != 1 {
+		t.Fatalf("no session: starts %d", f.starts)
 	}
-	area, areaID := imeModel(t, kindTextArea, "first line\nsecond line\nthird")
-	area.mu.Lock()
-	area.widgets[areaID].caret, area.widgets[areaID].anchor = 17, 17 // "second" + caret + " line"
-	area.mu.Unlock()
-	session, _ = area.imeFocus()
-	if session.before != "second" || session.after != " line" || session.start != 11 || session.end != 22 {
-		t.Fatalf("text area session %+v", session)
+	f.run()
+	if f.text() != "Ay😀" || f.caret != 4 || f.anchor != 4 || f.kind != "text" {
+		t.Fatalf("seeded %q anchor %d caret %d kind %s", f.text(), f.anchor, f.caret, f.kind)
 	}
-	password, passwordID := imeModel(t, kindPassword, "secret")
-	session, _ = password.imeFocus()
-	if session.id != passwordID || session.before != "" || session.after != "" {
-		t.Fatalf("password session %+v", session)
+	for _, letter := range "şe" {
+		f.commit(string(letter))
+		tick(s, b)
+		f.run()
 	}
-	m.mu.Lock()
-	m.focus = 0
-	m.mu.Unlock()
-	if _, ok := m.imeFocus(); ok {
-		t.Fatal("a session without a focused field")
+	if text, caret := fieldText(s.model, first); text != "Ay😀şe" || caret != 5 {
+		t.Fatalf("field %q caret %d", text, caret)
+	}
+	if f.starts != 1 || f.selects != 0 {
+		t.Fatalf("typing gave the text again: starts %d selects %d", f.starts, f.selects)
 	}
 }
 
-// Committed text is typed at the caret: Turkish letters, emoji and other
-// Unicode stay intact; control characters are dropped as when typing.
-func TestIMECommitTypesUnicode(t *testing.T) {
-	m, id := imeModel(t, kindTextInput, "")
-	session, _ := m.imeFocus()
-	for _, text := range []string{"Ayşe ", "Çığ ", "😀👍🏽", "\x01", " ğüİı"} {
-		m.imeCommit(session, text, false, "", "")
-		session, _ = m.imeFocus()
-	}
-	if text, caret := fieldText(m, id); text != "Ayşe Çığ 😀👍🏽 ğüİı" || caret != len([]rune(text)) {
-		t.Fatalf("typed %q caret %d", text, caret)
-	}
-	if changes := m.takeChanges(); len(changes) == 0 {
-		t.Fatal("no change reported")
-	}
-}
-
-// The input method rewrites the text around the caret for Backspace and for
-// corrections: the session's region becomes prefix + text + suffix.
-func TestIMEReplacementDeletesAndCorrects(t *testing.T) {
-	m, id := imeModel(t, kindTextInput, "Ayse Kaya")
-	m.mu.Lock()
-	m.widgets[id].caret, m.widgets[id].anchor = 4, 4
-	m.mu.Unlock()
-	session, _ := m.imeFocus()
-	// Backspace: the input method keeps "Ays" before and " Kaya" after.
-	m.imeCommit(session, "", true, "Ays", " Kaya")
-	if text, caret := fieldText(m, id); text != "Ays Kaya" || caret != 3 {
-		t.Fatalf("after backspace %q %d", text, caret)
-	}
-	// Autocorrection replaces "Ays" with "Ayşe".
-	session, _ = m.imeFocus()
-	m.imeCommit(session, "Ayşe", true, "", " Kaya")
-	if text, caret := fieldText(m, id); text != "Ayşe Kaya" || caret != 4 {
-		t.Fatalf("after correction %q %d", text, caret)
-	}
-	// If the program replaced the text meanwhile, the commit is typed.
-	session, _ = m.imeFocus()
-	if err := m.setText(id, "Ali"); err != nil {
-		t.Fatal(err)
-	}
-	m.imeCommit(session, "!", true, "", "")
-	if text, _ := fieldText(m, id); text != "Ali!" {
-		t.Fatalf("after a program change %q", text)
+// D7: keys arriving faster than the window loop ticks. Every keystroke
+// reaches the field, in order, whether the snapshots are taken one per tick
+// or all in one.
+func TestIMEBridgeFastKeysLoseNothing(t *testing.T) {
+	alphabet := "abcdefghijklmnopqrstuvwxyz"
+	for _, perTick := range []int{1, 3, 26} {
+		s, b, f, first, _ := bridgeModel(t, "Aysşe Çığ ğüİı 😀👍ö")
+		tick(s, b)
+		f.run()
+		for index, letter := range alphabet {
+			f.commit(string(letter))
+			if (index+1)%perTick == 0 {
+				tick(s, b)
+				f.run()
+			}
+		}
+		tick(s, b)
+		if text, _ := fieldText(s.model, first); text != "Aysşe Çığ ğüİı 😀👍ö"+alphabet {
+			t.Fatalf("%d per tick: %q", perTick, text)
+		}
+		if f.starts != 1 {
+			t.Fatalf("%d per tick: text given %d times", perTick, f.starts)
+		}
 	}
 }
 
-// Composing text is shown at the caret but is not the field's value.
-func TestIMECompositionIsShownNotStored(t *testing.T) {
-	m, id := imeModel(t, kindTextInput, "ab")
-	m.mu.Lock()
-	m.widgets[id].caret, m.widgets[id].anchor = 1, 1
-	m.mu.Unlock()
-	session, _ := m.imeFocus()
-	m.imeComposition(id, "ğü")
-	m.mu.Lock()
-	shown, caret, from, to := m.shownText(m.widgets[id])
-	m.mu.Unlock()
-	if string(shown) != "ağüb" || caret != 3 || from != 1 || to != 3 {
-		t.Fatalf("shown %q caret %d preedit %d..%d", string(shown), caret, from, to)
+// Deleting in a burst, across Turkish letters and surrogate pairs: the
+// field follows the platform exactly, and a deletion that splits an emoji
+// modifier from its base keeps the base.
+func TestIMEBridgeRapidDeletion(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "Çığ 😀👍🏽")
+	tick(s, b)
+	f.run()
+	f.backspace(2) // the skin tone (one surrogate pair)
+	f.backspace(2) // 👍
+	tick(s, b)
+	if text, caret := fieldText(s.model, first); text != "Çığ 😀" || caret != 5 {
+		t.Fatalf("after two deletions %q caret %d", text, caret)
 	}
-	if text, _ := fieldText(m, id); text != "ab" {
+	f.backspace(2) // 😀
+	f.backspace(1) // the space
+	f.backspace(1) // ğ
+	tick(s, b)
+	if text, caret := fieldText(s.model, first); text != "Çı" || caret != 2 {
+		t.Fatalf("after four deletions %q caret %d", text, caret)
+	}
+	for range 20 {
+		f.backspace(1)
+	}
+	tick(s, b)
+	if text, caret := fieldText(s.model, first); text != "" || caret != 0 {
+		t.Fatalf("after deleting everything %q caret %d", text, caret)
+	}
+}
+
+// A platform index inside a surrogate pair never splits the character.
+func TestIMEBridgeUTF16Indices(t *testing.T) {
+	text := []rune("a😀b👍🏽c")
+	for _, check := range []struct{ units, runes int }{{0, 0}, {1, 1}, {2, 1}, {3, 2}, {4, 3}, {6, 4}, {8, 5}, {9, 6}, {99, 6}} {
+		if got := runesBefore(text, check.units); got != check.runes {
+			t.Errorf("runesBefore(%d) = %d, want %d", check.units, got, check.runes)
+		}
+	}
+	for runes, units := range []int{0, 1, 3, 4, 6, 8, 9} {
+		if got := unitsBefore(text, runes); got != units {
+			t.Errorf("unitsBefore(%d) = %d, want %d", runes, got, units)
+		}
+	}
+}
+
+// Composing text is shown at the caret and is not the value until the
+// keyboard commits it; a commit replaces exactly the composing text.
+func TestIMEBridgeComposition(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "Ay")
+	tick(s, b)
+	f.run()
+	f.compose("ş")
+	f.compose("şe")
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Ay" {
 		t.Fatalf("composing changed the value: %q", text)
 	}
-	m.imeCommit(session, "ğü", false, "", "")
-	m.mu.Lock()
-	shown, _, from, to = m.shownText(m.widgets[id])
-	m.mu.Unlock()
-	if string(shown) != "ağüb" || from != to {
-		t.Fatalf("after commit shown %q preedit %d..%d", string(shown), from, to)
+	if text, from, to := shown(s.model, first); text != "Ayşe" || from != 2 || to != 4 {
+		t.Fatalf("shown %q preedit %d..%d", text, from, to)
 	}
-	password, passwordID := imeModel(t, kindPassword, "")
-	password.imeComposition(passwordID, "x")
-	if password.preeditID != 0 {
-		t.Fatal("a password field showed composing text")
+	f.commit("şe ")
+	f.compose("😀")
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Ayşe " {
+		t.Fatalf("after commit %q", text)
+	}
+	if text, from, to := shown(s.model, first); text != "Ayşe 😀" || from != 5 || to != 6 {
+		t.Fatalf("shown %q preedit %d..%d", text, from, to)
+	}
+	f.commit("👍🏽")
+	tick(s, b)
+	if text, from, to := shown(s.model, first); text != "Ayşe 👍🏽" || from != to {
+		t.Fatalf("after the second commit %q preedit %d..%d", text, from, to)
 	}
 }
 
-// Field limits hold for the input method as for typing, and closing the
-// keyboard takes the focus away.
-func TestIMELimitsAndKeyboardClosed(t *testing.T) {
-	m, id := imeModel(t, kindTextInput, strings.Repeat("a", maxTextRunes-1))
-	session, _ := m.imeFocus()
-	m.imeCommit(session, "bcd", false, "", "")
-	if text, _ := fieldText(m, id); len([]rune(text)) != maxTextRunes {
-		t.Fatalf("length %d, limit %d", len([]rune(text)), maxTextRunes)
+// Moving the focus while composing keeps the composed text in the field it
+// was composed in; snapshots in flight for the old field reach it, not the
+// newly focused one.
+func TestIMEBridgeFocusChangeKeepsText(t *testing.T) {
+	s, b, f, first, second := bridgeModel(t, "Ali")
+	tick(s, b)
+	f.run()
+	f.commit(" ")
+	f.compose("Ve")
+	tick(s, b)
+	// The user taps the second field; meanwhile the keyboard still types
+	// into the platform field, which has not seen the stop yet.
+	s.model.mu.Lock()
+	s.model.focus = second
+	s.model.mu.Unlock()
+	f.compose("Veli")
+	if !b.update(s) || len(f.stops) != 1 || f.starts != 2 {
+		t.Fatalf("focus change: stops %v starts %d", f.stops, f.starts)
 	}
-	session, _ = m.imeFocus()
-	if m.imeCommit(session, "xyz", true, session.before, session.after) {
-		t.Fatal("a replacement past the limit was applied")
+	// The program reads the composed text at once, before the platform
+	// reports the stop.
+	if text, _ := fieldText(s.model, first); text != "Ali Ve" {
+		t.Fatalf("first field right after the focus moved %q", text)
 	}
-	m.imeEnded(id)
-	if m.focusedEditable() != 0 {
+	f.run() // stop (finishes "Veli"), then start for the second field
+	f.commit("x")
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Ali Veli" {
+		t.Fatalf("first field %q", text)
+	}
+	if text, _ := fieldText(s.model, second); text != "x" {
+		t.Fatalf("second field %q", text)
+	}
+	if len(b.closing) != 0 {
+		t.Fatalf("%d fields still closing", len(b.closing))
+	}
+	if text, from, to := shown(s.model, first); text != "Ali Veli" || from != to {
+		t.Fatalf("first field shown %q preedit %d..%d", text, from, to)
+	}
+}
+
+// A tap that moves the caret moves the platform's selection without giving
+// the text again; letters typed before the platform saw the move are kept.
+func TestIMEBridgeCaretMove(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "abc")
+	tick(s, b)
+	f.run()
+	b.receive()
+	s.model.mu.Lock()
+	s.model.widgets[first].caret, s.model.widgets[first].anchor = 1, 1 // the tap
+	s.model.mu.Unlock()
+	f.commit("d") // typed at the old caret before the platform sees the tap
+	b.update(s)
+	if f.selects != 1 || f.starts != 1 {
+		t.Fatalf("selects %d starts %d", f.selects, f.starts)
+	}
+	tick(s, b)
+	if text, caret := fieldText(s.model, first); text != "abcd" || caret != 1 {
+		t.Fatalf("after the stale snapshot %q caret %d", text, caret)
+	}
+	f.run()
+	f.commit("X")
+	tick(s, b)
+	if text, caret := fieldText(s.model, first); text != "aXbcd" || caret != 2 {
+		t.Fatalf("after typing at the new caret %q caret %d", text, caret)
+	}
+}
+
+// The program replacing the text while it is edited wins, as on a desktop:
+// the platform field is given the new text and older snapshots are dropped.
+func TestIMEBridgeProgramChange(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "draft")
+	tick(s, b)
+	f.run()
+	if err := s.model.setText(first, "Reset"); err != nil {
+		t.Fatal(err)
+	}
+	f.commit("!") // a snapshot of the old text, in flight
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Reset" || f.starts != 2 {
+		t.Fatalf("program text %q starts %d", text, f.starts)
+	}
+	f.run()
+	if f.text() != "Reset" {
+		t.Fatalf("platform field %q", f.text())
+	}
+	f.commit("?")
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Reset?" {
+		t.Fatalf("after typing %q", text)
+	}
+}
+
+// Characters a field does not keep (a line break in a one-line field,
+// text past the limit) are refused and the platform field is corrected.
+func TestIMEBridgeLimits(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, strings.Repeat("a", maxTextRunes-1))
+	tick(s, b)
+	f.run()
+	f.commit("bc\n")
+	tick(s, b)
+	text, _ := fieldText(s.model, first)
+	if len([]rune(text)) != maxTextRunes || !strings.HasSuffix(text, "ab") {
+		t.Fatalf("length %d suffix %q", len([]rune(text)), text[len(text)-2:])
+	}
+	f.run()
+	if f.text() != text {
+		t.Fatal("the platform field was not corrected")
+	}
+}
+
+// Closing the keyboard takes the focus; Enter and Tab act as on a desktop;
+// a password is not shown as composing text.
+func TestIMEBridgeActions(t *testing.T) {
+	s, b, f, first, second := bridgeModel(t, "")
+	tick(s, b)
+	f.run()
+	f.events = append(f.events, textEvent{generation: f.generation, action: "tab"})
+	tick(s, b)
+	if s.model.focusedEditable() != second {
+		t.Fatal("tab did not move the focus")
+	}
+	f.run()
+	f.events = append(f.events, textEvent{generation: f.generation, action: "ended"})
+	f.activeGeneration = 0
+	if tick(s, b) || s.model.focusedEditable() != 0 {
 		t.Fatal("the field kept the focus after the keyboard closed")
+	}
+	if f.starts != 2 {
+		t.Fatalf("starts %d", f.starts)
+	}
+
+	m := newModel("t", 400, 300, fixedMeasure)
+	root := mustAdd(t, m, 0, kindColumn, "")
+	password := mustAdd(t, m, root, kindPassword, "")
+	m.mu.Lock()
+	m.layout()
+	m.focus = password
+	m.mu.Unlock()
+	ps, pf := &session{model: m}, &fakeField{}
+	pb := &textBridge{platform: pf}
+	tick(ps, pb)
+	pf.run()
+	if pf.kind != "password" {
+		t.Fatalf("password field kind %q", pf.kind)
+	}
+	pf.compose("x")
+	tick(ps, pb)
+	if m.preeditID != 0 {
+		t.Fatal("a password field showed composing text")
+	}
+	_ = first
+}
+
+// Another screen taking over stops the platform field; what it reports
+// afterwards still reaches the field it belongs to.
+func TestIMEBridgeScreenChange(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "")
+	tick(s, b)
+	f.run()
+	f.compose("son")
+	f.stop(f.activeGeneration) // the window loop shows another screen
+	b.receive()                // this screen no longer updates
+	if b.active != nil || len(b.closing) != 1 {
+		t.Fatal("the field was not released")
+	}
+	f.run()
+	b.receive()
+	if text, _ := fieldText(s.model, first); text != "son" || len(b.closing) != 0 {
+		t.Fatalf("field %q, %d closing", text, len(b.closing))
+	}
+}
+
+// Typing through the bridge is one undo step, as typing is.
+func TestIMEBridgeUndo(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "x")
+	tick(s, b)
+	f.run()
+	for _, letter := range "yz" {
+		f.commit(string(letter))
+		tick(s, b)
+	}
+	s.model.mu.Lock()
+	s.model.undoEdit(s.model.widgets[first])
+	s.model.mu.Unlock()
+	if text, _ := fieldText(s.model, first); text != "x" {
+		t.Fatalf("after undo %q", text)
+	}
+	if changes := s.model.takeChanges(); len(changes) == 0 {
+		t.Fatal("no change reported")
 	}
 }

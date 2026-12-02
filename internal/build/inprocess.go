@@ -191,20 +191,35 @@ func Serve(input io.Reader, output io.Writer) int { return serveStreams(input, o
 `
 
 // guiMobileDriver completes the in-process GUI on a phone, where every Window
-// is a screen and fills the display, and touches come from the activity's
-// event queue. Desktop builds exclude it.
+// is a screen and fills the display, touches come from the activity's event
+// queue, and a focused text field is edited through the activity's platform
+// text field (the window loop's text queue). Desktop builds exclude it.
 const guiMobileDriver = `//go:build android || ios
 
 package ahdgui
 
 import host "` + inProcessHostPath + `"
 
-// Touches come from the activity's event queue (see touchEvents); the
-// keyboard's sessions go to the window loop's trace.
 func init() {
 	fillScreen = true
 	touchEvents = host.NextTouch
 	imeTrace = host.Tracef
+	platformText = hostText{}
+}
+
+// hostText is the platform text field behind the window loop's queue.
+type hostText struct{}
+
+func (hostText) start(value string, anchor, caret int, kind string) int64 {
+	return host.TextStart(value, anchor, caret, kind)
+}
+func (hostText) selectRange(anchor, caret int) int64 { return host.TextSelect(anchor, caret) }
+func (hostText) stop(generation int64)              { host.TextStop(generation) }
+func (hostText) active() int64                      { return host.TextActive() }
+func (hostText) next() (textEvent, bool) {
+	event, ok := host.NextText()
+	return textEvent{generation: event.Generation, action: event.Action, text: event.Text,
+		anchor: event.Anchor, caret: event.Caret, composeStart: event.ComposeStart, composeEnd: event.ComposeEnd}, ok
 }
 `
 

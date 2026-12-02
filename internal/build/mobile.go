@@ -92,6 +92,43 @@ func Trace(on bool) { host.SetTrace(on) }
 // Touch reports one touch event of the view, in order: kind 0 down, 1 move,
 // 2 up, 3 cancel, for finger id at (x, y) in device-independent pixels.
 func Touch(kind, id int, x, y float64) { host.Touch(kind, id, x, y) }
+
+// TextInput is the activity's text field, which holds the text of the
+// focused GUI text field while the on-screen keyboard edits it. Its methods
+// must return at once and act on the activity's thread, in call order;
+// selections are in UTF-16 code units. After each one, and after every
+// change the keyboard makes, the activity reports the whole field with
+// TextState, tagged with the generation it last applied.
+type TextInput interface {
+	// Start gives the field text, selects anchor..caret, and shows the
+	// keyboard; kind is "text", "password" or "area".
+	Start(generation int64, text string, anchor, caret int64, kind string)
+	// Select moves the selection without changing the text.
+	Select(generation int64, anchor, caret int64)
+	// Stop finishes composing, reports the field, reports TextAction
+	// "stopped", and hides the keyboard unless a Start follows.
+	Stop(generation int64)
+}
+
+// SetTextInput installs the activity's text field.
+func SetTextInput(input TextInput) {
+	if input == nil {
+		host.SetTextPlatform(nil)
+		return
+	}
+	host.SetTextPlatform(input)
+}
+
+// TextState reports the activity's text field: its text, its selection from
+// anchor to caret, and its composing region (empty when nothing is being
+// composed), in UTF-16 code units.
+func TextState(generation int64, text string, anchor, caret, composeStart, composeEnd int) {
+	host.TextState(generation, text, anchor, caret, composeStart, composeEnd)
+}
+
+// TextAction reports "enter", "tab", "backtab", "ended" (the user closed the
+// keyboard) or "stopped" (a Stop is finished).
+func TextAction(generation int64, action string) { host.TextAction(generation, action) }
 `
 
 // NewMobileWorkspace compiles nothing itself: it links an already compiled

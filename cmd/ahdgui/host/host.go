@@ -82,12 +82,16 @@ func (s *stack) step(closing, programDone bool) (top *entry, visible, stop bool)
 		return nil, false, true
 	}
 	if len(s.open) == 0 {
+		if s.shown != nil {
+			stopTextOnScreenChange()
+		}
 		s.shown = nil
 		return nil, false, false
 	}
 	top = s.open[len(s.open)-1]
 	if top != s.shown {
 		tracef("surface shown (%d open)", len(s.open))
+		stopTextOnScreenChange()
 		s.shown = top
 		if top.activate != nil {
 			top.activate()

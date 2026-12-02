@@ -27,13 +27,15 @@ const (
 // keyboard) to the focused text field. A desktop has none: newPlatformIME
 // stays nil and typing is read from the keyboard as before.
 type platformIME interface {
-	// update runs the input method for one tick and reports whether it
-	// handled this tick's text input, in which case keys are not read again.
+	// receive applies what the input method did since the last tick; it
+	// runs before this tick's taps are read.
+	receive()
+	// update follows the focus and caret after this tick's taps and
+	// reports whether a text field is being edited through the input
+	// method, in which case keys are not read again.
 	update() (handled bool)
 	// editing reports whether a text field is being edited through it.
 	editing() bool
-	// restart ends the current session, after the caret moved under it.
-	restart()
 }
 
 var newPlatformIME func(w *window) platformIME
@@ -102,6 +104,9 @@ func (w *window) Update() error {
 	if !ebiten.IsFocused() || s.closed.Load() {
 		return nil
 	}
+	if w.ime != nil {
+		w.ime.receive()
+	}
 	w.pollMouse()
 	if w.ime != nil && w.ime.update() {
 		// The input method handled this tick's text input.
@@ -122,10 +127,6 @@ func (w *window) pollMouse() {
 		double := w.lastClick >= 0 && w.ticks-w.lastClick <= 15 && absInt(x-w.lastX) < 4 && absInt(y-w.lastY) < 4
 		w.lastClick, w.lastX, w.lastY = w.ticks, x, y
 		s.model.pressAt(x, y, double)
-		if w.ime != nil {
-			// A tap may move the caret or the focus: start a new session.
-			w.ime.restart()
-		}
 		s.reportSort()
 		s.menuActivated(s.model.takeMenu())
 	} else if pointer.pressed {
