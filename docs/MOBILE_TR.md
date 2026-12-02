@@ -1,14 +1,16 @@
-# Mobil (Android) — v3.0 geliştirmesi
+# Mobil (Android ve iOS) — v3.0 geliştirmesi
 
 [English](MOBILE.md) · [Türkçe]
 
 [README'ye dön](../README.md) · [CLI](CLI_TR.md) · [GUI](GUI_TR.md) · [Paketleme](PACKAGING_TR.md)
 
 **Durum: `feature/v3.0-mobile` dalında geliştiriliyor.** GUI Window'u ya da
-Graphics Canvas'ı olan bir AhdCode programı Android APK'sı olarak
-paketlenebilir; CI onu bir x86_64 emülatöründe çalıştırır. iOS henüz yoktur.
-Neyin doğrulandığı ve neyin doğrulanmadığı sayfanın sonundadır; bir telefon
-derlemesine güvenmeden önce okuyun.
+Graphics Canvas'ı olan bir AhdCode programı hata ayıklama ya da yayın
+Android APK'sı veya App Bundle'ı olarak paketlenebilir; CI onu bir x86_64
+emülatöründe çalıştırır. iOS uygulamaları macOS'ta iOS Simülatörü ve
+iPhone/iPad için derlenir (bkz. [iOS](#ios)). Neyin doğrulandığı ve neyin
+doğrulanmadığı sayfanın sonunda ve [Phase 3 QA raporunda](qa/v3.0/phase-3.md)
+yazar; bir telefon derlemesine güvenmeden önce okuyun.
 
 ## Gerekenler
 
@@ -55,15 +57,134 @@ tek APK'ya koyar, cihaz kendi mimarisini seçer.
 | `--icon` | AhdCode ikonu | PNG başlatıcı ikonu |
 | `--output` / `-o` | `dist` | çıktı klasörü |
 
-APK, Android hata ayıklama anahtarıyla imzalanır (`~/.android/debug.keystore`;
-yoksa Android araçlarının yaptığı gibi `keytool` ile oluşturulur). Hata
-ayıklama imzalı APK kendi cihazlarınızda test içindir; mağazada
-yayımlanamaz. Yayın imzası ve App Bundle (`.aab`) sonraki iştir.
+### Hata ayıklama ve yayın paketleri
+
+`--release` olmadan paket bir **hata ayıklama** paketidir: hata ayıklanabilir,
+Android hata ayıklama anahtarıyla imzalanır (`~/.android/debug.keystore`;
+yoksa Android araçlarının yaptığı gibi `keytool` ile oluşturulur) ve kendi
+cihazlarınızda test içindir. Mağazada yayımlanamaz.
+
+`--release` ile Google Play ya da kendi dağıtımınız için bir **yayın**
+paketidir:
+
+```bash
+export AHDCODE_ANDROID_KEYSTORE_PASSWORD='...'   # yalnızca ortamdan okunur
+ahdcode package notes.ahd --target android-arm64 --release \
+  --keystore ~/keys/notes-upload.p12 --key-alias upload --version-code 3 --version-name 1.2
+```
+
+| | Hata ayıklama | Yayın |
+| --- | --- | --- |
+| İmzalayan | Android hata ayıklama anahtarı | sizin anahtarınız (`--keystore`, `--key-alias`) |
+| `android:debuggable` | `true` | `false` (adb, `run-as` ile dosyalarını okuyamaz) |
+| Test kancaları, iz anahtarı | yalnızca test derlemelerinde | asla; bunlarla yayın reddedilir |
+| Biçimler | APK | APK ya da `--format aab` ile App Bundle |
+
+İmzalama kuralları:
+
+- Keystore parolası `AHDCODE_ANDROID_KEYSTORE_PASSWORD`'dan, anahtar parolası
+  `AHDCODE_ANDROID_KEY_PASSWORD`'dan okunur (verilmezse keystore parolası
+  kullanılır). Parolalar ne AhdCode'a ne imzalama araçlarına komut satırı
+  argümanı olarak verilir; kabuk geçmişinde ve süreç listelerinde görünmez.
+- Keystore, takma ad ya da parola yoksa, Android hata ayıklama anahtarı ya
+  da takma adı verilmişse yayın reddedilir; imzadan sonra sertifika bir
+  Android hata ayıklama sertifikası çıkarsa çıktı silinir ve reddedilir.
+- Keystore'u proje klasörünün ve sürüm denetiminin dışında tutun (AhdCode'un
+  kendi `.gitignore`'u `*.keystore`, `*.jks`, `*.p12` ve `*.mobileprovision`
+  dosyalarını yok sayar; projenize de aynısını ekleyin) ve yedekleyin: bir
+  uygulama yalnızca ilk yayımlandığı anahtarla güncellenebilir. Google Play
+  Uygulama İmzalama kullanılıyorsa uygulama imza anahtarını Google tutar,
+  sizdeki yükleme anahtarıdır.
+
+JDK'nın `keytool`'u ile anahtar oluşturulabilir:
+
+```bash
+keytool -genkeypair -keystore ~/keys/notes-upload.p12 -storetype PKCS12 -alias upload \
+  -keyalg RSA -keysize 3072 -validity 10000 -storepass:env AHDCODE_ANDROID_KEYSTORE_PASSWORD \
+  -dname "CN=Adınız, O=Kurumunuz"
+```
+
+### App Bundle
+
+Google Play, Android App Bundle alır. `--release --format aab`
+`dist/notes.aab` yazar. Bunun için Google'ın bundletool'u gerekir; Android
+SDK'nın parçası değildir ve AhdCode onu ne içerir ne indirir:
+`bundletool-all-<sürüm>.jar` dosyasını Google'ın GitHub'daki bundletool
+sürümlerinden indirin (AhdCode CI'ı 1.18.3 kullanır) ve
+`AHDCODE_BUNDLETOOL`'u yoluna ayarlayın. Paket JDK'nın `jarsigner`'ı ile
+yükleme anahtarınızla imzalanır, doğrulanır ve bundletool tarafından
+denetlenir; yerel kütüphaneler Google Play'in üreteceği APK'larda
+sıkıştırılmadan ve 16 KiB sayfalara hizalı saklanır.
+
+### Desteklenen mimariler ve Android sürümleri
+
+| Hedef | ABI | Çalıştığı yer |
+| --- | --- | --- |
+| `android-arm64` | `arm64-v8a` | 64 bit ARM telefon ve tabletler: 2017'den beri satılan neredeyse her Android cihaz |
+| `android-x64` | `x86_64` | x86-64 bilgisayarlardaki Android emülatörü, x86-64 Chromebook'lar |
+
+32 bit ARM (`armeabi-v7a`) ve 32 bit x86 derlenmez. En düşük Android sürümü
+6.0'dır (API 23); hedef SDK kurulu en yeni platformdur (CI'da API 35),
+Google Play'in istediği gibi.
 
 APK; programı, çalışma zamanını, AhdCode GUI'sini ve Ebitengine'i ABI başına
 tek bir yerel kütüphanede ve küçük bir activity'de içerir. Android SDK ya da
 NDK'dan hiçbir şey içermez, hiçbir izin istemez ve Android bulut
 yedeklemesini kapatır (`allowBackup="false"`).
+
+## iOS
+
+iOS uygulamaları Xcode kurulu bir Mac'te derlenir (`ahdcode doctor mobile`
+bunu bildirir); AhdCode Xcode projesi üretmez. Aynı program iki sistem için
+de derlenir.
+
+```bash
+ahdcode package notes.ahd --target ios-simulator
+```
+
+bu Mac'teki iOS Simülatörü için (arm64 ve x86_64) ad hoc imzalı
+`dist/notes.app` yazar; `xcrun simctl install booted dist/notes.app` ile
+kurulur.
+
+```bash
+ahdcode package notes.ahd --target ios-arm64 --app-id dev.example.notes \
+  --sign-identity "Apple Development: Adınız (TEAMID)" \
+  --provisioning-profile ~/profiles/notes.mobileprovision
+```
+
+iPhone ve iPad için (arm64, iOS 15 ve sonrası) anahtar zincirinizdeki
+kimlik ve provisioning profilinin yetkileriyle imzalı `dist/notes.ipa`
+yazar; App Store için Apple Distribution kimliği ve App Store profiliyle
+`--release` ekleyin (bkz. [yayın prosedürü](qa/v3.0/release-procedure.md)).
+Kimlik ve profil olmadan cihaz derlemesi reddedilir: imzasız uygulama
+kurulamaz. `--name`, `--app-id` (bundle kimliği), `--version-code`
+(`CFBundleVersion`), `--version-name` ve `--icon` Android'dekiyle aynı
+anlamdadır; ikon iOS'un istediği gibi 1024 piksele ölçeklenir ve opak
+yapılır.
+
+Uygulama; iOS için derlenmiş programı (Ebitengine'in bağlama aracı onu
+xcframework yapar), AhdCode'un ürettiği küçük bir Objective-C kabuğunu ve
+derlenmiş ikonunu içerir; yalnızca iOS sistem kütüphanelerine bağlanır,
+izin istemez ve dosyalarını cihaz yedeklerinin dışında, kendi özel
+Application Support klasöründe tutar. Yayın derlemesinde iz anahtarı ve
+test kancaları yoktur.
+
+iOS kabuğunun davranışı:
+
+- **Dokunma** Android'deki gibi sırasıyla pencere döngüsünün kuyruğuna
+  ulaşır.
+- **Klavye.** Odaktaki metin alanı görünmez bir UITextField (tek satırlı
+  alanlar, parolalar) ya da UITextView (TextArea) üzerinden düzenlenir;
+  Android'deki tek doğruluk kaynağı tasarımının aynısıdır. Birleştirilen
+  metin (Japonca, Çince) metnin parçasıdır ve altı çizilidir. Parola alanı
+  yeniden yazılmaya başlandığında metnini korur (iOS silerdi). Tek satırlı
+  alanda Return, Enter'dır.
+- **Güvenli alan.** Ekran güvenli alanın (durum çubuğu, çentik ya da Dynamic
+  Island, ana ekran göstergesi) içinde ve klavyenin üstünde kalır.
+- **Duraklatma ve devam** uygulamanın etkin olmaktan çıkmasını ve yeniden
+  etkin olmasını izler; iOS duraklatma işleyicisine arka planda birkaç
+  saniye verir.
+- **Geri hareketi yok.** iOS'ta yoktur; ekranları program kapatır.
 
 ## Program telefonda nasıl davranır
 

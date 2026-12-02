@@ -31,4 +31,9 @@ results.json
 *.aar
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.mobileprovision
+*.ipa
+*.xcframework/
 local.properties

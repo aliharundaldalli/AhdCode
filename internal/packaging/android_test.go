@@ -286,9 +286,19 @@ func TestAndroidReleaseAPK(t *testing.T) {
 		t.Skip("set AHDCODE_TEST_ANDROID=1 with the Android SDK and NDK installed (see `ahdcode doctor mobile`)")
 	}
 	keystore, alias := releaseKey(t)
+	// The build's temporary folders (sources, unsigned APK) are removed.
+	temporary := t.TempDir()
+	t.Setenv("TMPDIR", temporary)
 	result := packageRelease(t, "apk", keystore, alias)
 	if result.Application == "" {
 		t.Fatalf("release packaging failed:\n%s", diagnosticText(result))
+	}
+	if entries, _ := os.ReadDir(temporary); len(entries) != 0 {
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "ahdcode-") {
+				t.Errorf("the build left %s in the temporary folder", entry.Name())
+			}
+		}
 	}
 	checkAndroidAPK(t, result.Application, "dev.ahdcode.test.release", "Release Test", true)
 	certificate := apkCertificate(t, result.Application)
