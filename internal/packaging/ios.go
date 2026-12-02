@@ -83,11 +83,14 @@ func packageIOS(options Options, result Result) Result {
 	if err := os.MkdirAll(options.Output, 0o755); err != nil {
 		return fail("the output folder %s cannot be created", options.Output)
 	}
-	extension := ".ipa"
+	// The Simulator's .app keeps the file-safe name it is installed under
+	// (Go's iOS runtime cannot use a bundle path with spaces); an .ipa keeps
+	// the given name, its bundle inside is file-safe.
+	final := filepath.Join(options.Output, options.Name+".ipa")
 	if options.Target == "ios-simulator" {
-		extension = ".app"
+		final = filepath.Join(options.Output, mobile.ExecutableName(options.Name)+".app")
 	}
-	final := filepath.Join(options.Output, options.Name+extension)
+	extension := filepath.Ext(final)
 	if err := replaceableIOSOutput(final); err != nil {
 		return fail("%s", err.Error())
 	}

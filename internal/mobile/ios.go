@@ -23,7 +23,7 @@ var IOSTargets = map[string]struct {
 	Platform   string // CFBundleSupportedPlatforms
 	Arches     []string
 }{
-	"ios-arm64":     {"ios", "iphoneos", "iPhoneOS", []string{"arm64"}},
+	"ios-arm64": {"ios", "iphoneos", "iPhoneOS", []string{"arm64"}},
 	// ebitenmobile accepts only "ios" (it loads packages for darwin only
 	// under that name); its xcframework holds both the device and the
 	// Simulator slices, and the build picks the Simulator one.
@@ -50,8 +50,8 @@ type IOSApp struct {
 	Release  bool
 	Identity string
 	Profile  string
-	// TestHooks adds the test-only URL handler that drives the text field
-	// and synthetic taps (see iosTestHooks); never in a release.
+	// TestHooks adds the test-only command handler that drives the text
+	// field and synthetic taps (see iosTestHooks); never in a release.
 	TestHooks bool
 	// Unsigned leaves a device build unsigned; only tests that check the
 	// device link use it, and its output cannot be installed.
@@ -261,11 +261,14 @@ func frameworkSlice(xcframework string, simulator bool) (string, error) {
 	return "", fmt.Errorf("the xcframework has no %s slice", map[bool]string{true: "Simulator", false: "device"}[simulator])
 }
 
-// IOSTestScheme is the URL scheme of a test build's hooks: one per
-// application, so tests never reach another installed test application.
-func IOSTestScheme(id string) string {
-	return "ahdcode-test-" + strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(id, ".", "-"), "_", "-"))
-}
+// IOSTestNotification is the Darwin notification that makes a test build
+// run its pending test command: one per application, so tests never reach
+// another installed test application.
+func IOSTestNotification(id string) string { return id + ".ahdcode-test" }
+
+// ExecutableName is the application's file-safe name: its executable and
+// its bundle folder (Go's iOS runtime cannot use a bundle path with spaces).
+func ExecutableName(label string) string { return executableName(label) }
 
 // executableName keeps an application name usable as a file name.
 func executableName(label string) string {
@@ -291,14 +294,6 @@ func plistString(value string) string { return xmlAttribute(value) }
 // application delegate in the shell owns the window.
 func iosInfoPlist(app IOSApp, tools IOSToolchain, platform, sdk string) string {
 	device := ""
-	if app.TestHooks && !app.Release {
-		device += `
-  <key>CFBundleURLTypes</key>
-  <array><dict>
-    <key>CFBundleURLName</key><string>` + plistString(app.ID) + `.test</string>
-    <key>CFBundleURLSchemes</key><array><string>` + IOSTestScheme(app.ID) + `</string></array>
-  </dict></array>`
-	}
 	if platform == "iPhoneOS" {
 		device += `
   <key>UIRequiredDeviceCapabilities</key>

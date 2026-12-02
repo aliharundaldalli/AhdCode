@@ -129,8 +129,8 @@ func checkIOSBundle(t *testing.T, bundle, appID, label string, test bool) {
 	if _, ok := plist["CFBundleIcons"]; !ok {
 		t.Error("Info.plist names no icon")
 	}
-	if _, ok := plist["CFBundleURLTypes"]; ok != test {
-		t.Errorf("URL scheme present %v in a build with test hooks %v", ok, test)
+	if _, ok := plist["CFBundleURLTypes"]; ok {
+		t.Errorf("the application claims a URL scheme (test hooks %v)", test)
 	}
 	for key := range plist {
 		if strings.HasSuffix(key, "UsageDescription") {
@@ -423,14 +423,24 @@ func (s *simulator) area(name string, color [3]uint8) image.Rectangle {
 	return image.Rectangle{}
 }
 
-// hook runs a test hook of the application (see iosTestHooks).
+// hook runs a test hook of the application (see iosTestHooks): the
+// command goes into the application's temporary folder, and a Darwin
+// notification makes the application read it.
 func (s *simulator) hook(op string, values url.Values) {
 	s.t.Helper()
-	address := mobile.IOSTestScheme(s.app) + "://" + op
+	command := "ahdcode-test://" + op
 	if len(values) > 0 {
-		address += "?" + values.Encode()
+		command += "?" + values.Encode()
 	}
-	s.xcrun("openurl", s.udid, address)
+	container := strings.TrimSpace(s.xcrun("get_app_container", s.udid, s.app, "data"))
+	path := filepath.Join(container, "tmp", "ahdcode-test-command")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(command), 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+	s.xcrun("spawn", s.udid, "notifyutil", "-p", mobile.IOSTestNotification(s.app))
 	s.traced("ime test " + op + " true")
 }
 

@@ -42,7 +42,7 @@ func TestIOSSigningRules(t *testing.T) {
 }
 
 // Info.plist escapes the user's text, gives the application the whole
-// screen, declares no permission, and has a URL scheme only in test builds.
+// screen, declares no permission and no URL scheme.
 func TestIOSInfoPlist(t *testing.T) {
 	tools := IOSToolchain{SDKVersion: "18.2", XcodeVersion: "1620", XcodeBuild: "16C5032a"}
 	app := IOSApp{ID: "dev.ahdcode.app.x", Label: `A&B <x>`, VersionCode: 7, VersionName: "1.2"}
@@ -62,16 +62,12 @@ func TestIOSInfoPlist(t *testing.T) {
 		}
 	}
 	app.TestHooks = true
-	if test := iosInfoPlist(app, tools, "iPhoneSimulator", "iphonesimulator"); !strings.Contains(test, IOSTestScheme(app.ID)) ||
+	if test := iosInfoPlist(app, tools, "iPhoneSimulator", "iphonesimulator"); strings.Contains(test, "CFBundleURLTypes") ||
 		strings.Contains(test, "UIRequiredDeviceCapabilities") {
 		t.Errorf("test Simulator plist:\n%s", test)
 	}
-	app.Release = true
-	if release := iosInfoPlist(app, tools, "iPhoneOS", "iphoneos"); strings.Contains(release, "CFBundleURLTypes") {
-		t.Error("a release has the test URL scheme")
-	}
-	if IOSTestScheme("dev.Ahd_code.x") != "ahdcode-test-dev-ahd-code-x" {
-		t.Errorf("scheme %s", IOSTestScheme("dev.Ahd_code.x"))
+	if IOSTestNotification("dev.ahdcode.x") != "dev.ahdcode.x.ahdcode-test" || ExecutableName("Keyboard Test") != "Keyboard_Test" {
+		t.Error("test notification or executable name")
 	}
 }
 
@@ -101,12 +97,13 @@ func TestIOSShell(t *testing.T) {
 	if strings.Contains(debug, "AhdRunTestHook") {
 		t.Fatal("a build without test hooks has them")
 	}
-	if test := iosMain("dev.ahdcode.app.x", true, false); !strings.Contains(test, "AhdRunTestHook(self.root") {
+	if test := iosMain("dev.ahdcode.app.x", true, false); !strings.Contains(test, `CFSTR("dev.ahdcode.app.x.ahdcode-test")`) ||
+		!strings.Contains(test, "AhdRunTestHook(AhdTestDelegate.root") {
 		t.Fatal("the test hooks are missing")
 	}
 	for _, hooks := range []bool{false, true} {
 		release := iosMain("dev.ahdcode.app.x", hooks, true)
-		for _, unwanted := range []string{"--ahdcode-trace", "AhdmobileTrace", "AhdRunTestHook", "openURL"} {
+		for _, unwanted := range []string{"--ahdcode-trace", "AhdmobileTrace", "AhdRunTestHook", "ahdcode-test", "openURL"} {
 			if strings.Contains(release, unwanted) {
 				t.Errorf("release shell (hooks %v) has %q", hooks, unwanted)
 			}
