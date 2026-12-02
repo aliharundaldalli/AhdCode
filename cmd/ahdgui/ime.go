@@ -24,9 +24,12 @@ import (
 // the text, as on a desktop); snapshots from after it change the text, and
 // only those from the latest generation also move the caret.
 //
-// When the focus leaves the field, the platform finishes composing, reports
-// a last snapshot and "stopped"; until then the old field still takes its
-// snapshots, so text composed or typed just before the focus moved is kept.
+// The text the keyboard is composing is part of the value, as it is part of
+// the platform field's text (a keyboard may mark committed text as composing
+// again, to offer corrections); it is only underlined. When the focus leaves
+// the field, the platform finishes composing, reports a last snapshot and
+// "stopped"; until then the old field still takes its snapshots, so text
+// typed just before the focus moved is kept.
 //
 // A desktop has no platform field (platformText stays nil): nothing here
 // runs there.
@@ -88,12 +91,13 @@ func (m *model) imeFieldOf(id int64) (imeField, bool) {
 
 // imeApply makes the platform field's text the field's value: value with
 // the selection from anchor to caret (when selection is true; otherwise the
-// field's caret stays, clamped) and preedit shown as composing text at the
-// caret. It does nothing and reports false when the field is gone or its
-// value is no longer base (the program changed it). The value is kept to
-// the characters and length typing keeps; the result is what the field
-// holds afterwards.
-func (m *model) imeApply(id int64, base, value []rune, anchor, caret int, preedit []rune, selection bool) (imeField, bool) {
+// field's caret stays, clamped) and the keyboard's composing region from
+// start to end shown underlined. The composing text is part of the value,
+// as it is part of the platform field's text. It does nothing and reports
+// false when the field is gone or its value is no longer base (the program
+// changed it). The value is kept to the characters and length typing keeps;
+// the result is what the field holds afterwards.
+func (m *model) imeApply(id int64, base, value []rune, anchor, caret, start, end int, selection bool) (imeField, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	target := m.widgets[id]
@@ -112,16 +116,14 @@ func (m *model) imeApply(id int64, base, value []rune, anchor, caret int, preedi
 	}
 	target.anchor = min(max(target.anchor, 0), len(target.text))
 	target.caret = min(max(target.caret, 0), len(target.text))
-	shown := keepTyped(target, preedit)
-	switch {
-	case len(shown) > 0 && target.kind != kindPassword:
-		if m.preeditID != id || !equalRunes(m.preedit, shown) {
-			m.preeditID, m.preedit = id, shown
+	start, end = min(max(start, 0), len(target.text)), min(max(end, 0), len(target.text))
+	if start < end && target.kind != kindPassword {
+		if m.composeID != id || m.composeStart != start || m.composeEnd != end {
+			m.composeID, m.composeStart, m.composeEnd = id, start, end
 			m.dirty = true
 		}
-	case m.preeditID == id:
-		m.preeditID, m.preedit = 0, nil
-		m.dirty = true
+	} else {
+		m.clearComposingLocked(id)
 	}
 	m.revealCaret(target)
 	m.dirty = true
@@ -129,28 +131,26 @@ func (m *model) imeApply(id int64, base, value []rune, anchor, caret int, preedi
 		anchor: target.anchor, caret: target.caret}, true
 }
 
-// imeKeepComposing makes the field's composing text part of its value at
-// the caret, as the platform does when the field is stopped, so the
-// program reads it at once when the focus moves.
-func (m *model) imeKeepComposing(id int64) (imeField, bool) {
+// clearComposingLocked removes the field's composing underline. The caller
+// holds m.mu.
+func (m *model) clearComposingLocked(id int64) {
+	if m.composeID == id {
+		m.composeID, m.composeStart, m.composeEnd = 0, 0, 0
+		m.dirty = true
+	}
+}
+
+// imeStopComposing ends the field's composing underline: when the field is
+// stopped the platform keeps the composing text as committed text, which
+// the value already holds. It returns the field as it is.
+func (m *model) imeStopComposing(id int64) (imeField, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	target := m.widgets[id]
 	if !m.editable(target) {
 		return imeField{}, false
 	}
-	if m.preeditID == id && len(m.preedit) > 0 {
-		caret := min(max(target.caret, 0), len(target.text))
-		value := append(append(append([]rune(nil), target.text[:caret]...), m.preedit...), target.text[caret:]...)
-		kept := keepTyped(target, value)
-		m.begin(target, "type")
-		target.text = kept
-		target.caret = min(caret+len(m.preedit), len(kept))
-		target.anchor = target.caret
-		m.noteChange(id)
-		m.preeditID, m.preedit = 0, nil
-		m.dirty = true
-	}
+	m.clearComposingLocked(id)
 	return imeField{id: id, kind: fieldKind(target), text: append([]rune(nil), target.text...),
 		anchor: target.anchor, caret: target.caret}, true
 }
@@ -221,22 +221,22 @@ func (m *model) imeEnded(id int64) {
 		m.focus = 0
 		m.dirty = true
 	}
-	if m.preeditID == id {
-		m.preeditID, m.preedit = 0, nil
-		m.dirty = true
-	}
+	m.clearComposingLocked(id)
 }
 
-// shownText is a one-line field's text as drawn: its value with any
-// composing text at the caret, and where the caret and the composing text
-// are. The caller holds m.mu.
-func (m *model) shownText(w *widget) (shown []rune, caret, preeditStart, preeditEnd int) {
+// shownText is a one-line field's text as drawn, where its caret is, and
+// the part a phone's keyboard is composing (underlined; empty when none).
+// The caller holds m.mu.
+func (m *model) shownText(w *widget) (shown []rune, caret, composeStart, composeEnd int) {
 	caret = min(max(w.caret, 0), len(w.text))
-	if m.preeditID != w.id || len(m.preedit) == 0 {
+	if m.composeID != w.id {
 		return w.text, caret, caret, caret
 	}
-	shown = append(append(append([]rune(nil), w.text[:caret]...), m.preedit...), w.text[caret:]...)
-	return shown, caret + len(m.preedit), caret, caret + len(m.preedit)
+	start, end := min(max(m.composeStart, 0), len(w.text)), min(max(m.composeEnd, 0), len(w.text))
+	if start >= end {
+		return w.text, caret, caret, caret
+	}
+	return w.text, caret, start, end
 }
 
 // focusedEditable is the id of the focused editable text field, or 0.
@@ -376,23 +376,23 @@ func (b *textBridge) forget(r *mirror, closingIndex int) {
 }
 
 func (b *textBridge) applySnapshot(r *mirror, active bool, event textEvent) {
-	whole := []rune(event.text)
-	value, preedit := whole, []rune(nil)
-	anchor, caret := runesBefore(whole, event.anchor), runesBefore(whole, event.caret)
-	start, end := runesBefore(whole, event.composeStart), runesBefore(whole, event.composeEnd)
-	if active && start < end && r.applied.kind != "password" {
-		// The composing text is shown at the caret, not stored, until the
-		// keyboard commits it.
-		value = append(append([]rune(nil), whole[:start]...), whole[end:]...)
-		preedit = whole[start:end]
-		anchor, caret = start, start
+	value := []rune(event.text)
+	anchor, caret := runesBefore(value, event.anchor), runesBefore(value, event.caret)
+	start, end := runesBefore(value, event.composeStart), runesBefore(value, event.composeEnd)
+	if !active {
+		// A stopped field composes nothing.
+		start, end = 0, 0
 	}
-	if composing := len(string(preedit)); composing != r.composing {
+	composing := 0
+	if start < end {
+		composing = len(string(value[start:end]))
+	}
+	if composing != r.composing {
 		b.tracef("composition %d bytes", composing)
 		r.composing = composing
 	}
 	selection := active && event.generation == r.generation
-	result, ok := r.s.model.imeApply(r.field, r.applied.text, value, anchor, caret, preedit, selection)
+	result, ok := r.s.model.imeApply(r.field, r.applied.text, value, anchor, caret, start, end, selection)
 	if !ok {
 		if active {
 			// The program changed the text: it wins, as on a desktop; the
@@ -421,7 +421,7 @@ func (b *textBridge) update(s *session) bool {
 	focus := m.focusedEditable()
 	if b.active != nil && (b.active.s != s || b.active.field != focus) {
 		b.tracef("focus %d -> %d", b.active.field, focus)
-		if kept, ok := b.active.s.model.imeKeepComposing(b.active.field); ok {
+		if kept, ok := b.active.s.model.imeStopComposing(b.active.field); ok {
 			b.active.applied = kept
 		}
 		b.platform.stop(b.active.generation)

@@ -261,7 +261,7 @@ func drawWidget(img *image.RGBA, face font.Face, f frame, w *widget) {
 			text(img, face, inner, inner.Min.X, box, w.placeholder, colorMuted)
 			return
 		}
-		// An input method's composing text shows at the caret (ime.go).
+		// A phone keyboard's composing text is underlined (ime.go).
 		shown, caret, preeditStart, preeditEnd := m.shownText(w)
 		if w.kind == kindPassword {
 			// A PasswordInput never draws its text: one dot per character.

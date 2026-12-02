@@ -278,8 +278,9 @@ func TestIMEBridgeUTF16Indices(t *testing.T) {
 	}
 }
 
-// Composing text is shown at the caret and is not the value until the
-// keyboard commits it; a commit replaces exactly the composing text.
+// Composing text is part of the value, as it is part of the platform
+// field's text, and is underlined; a commit replaces exactly the composing
+// text.
 func TestIMEBridgeComposition(t *testing.T) {
 	s, b, f, first, _ := bridgeModel(t, "Ay")
 	tick(s, b)
@@ -287,25 +288,41 @@ func TestIMEBridgeComposition(t *testing.T) {
 	f.compose("ş")
 	f.compose("şe")
 	tick(s, b)
-	if text, _ := fieldText(s.model, first); text != "Ay" {
-		t.Fatalf("composing changed the value: %q", text)
+	if text, caret := fieldText(s.model, first); text != "Ayşe" || caret != 4 {
+		t.Fatalf("composing: value %q caret %d", text, caret)
 	}
 	if text, from, to := shown(s.model, first); text != "Ayşe" || from != 2 || to != 4 {
-		t.Fatalf("shown %q preedit %d..%d", text, from, to)
+		t.Fatalf("shown %q underlined %d..%d", text, from, to)
 	}
 	f.commit("şe ")
 	f.compose("😀")
 	tick(s, b)
-	if text, _ := fieldText(s.model, first); text != "Ayşe " {
-		t.Fatalf("after commit %q", text)
-	}
 	if text, from, to := shown(s.model, first); text != "Ayşe 😀" || from != 5 || to != 6 {
-		t.Fatalf("shown %q preedit %d..%d", text, from, to)
+		t.Fatalf("shown %q underlined %d..%d", text, from, to)
 	}
 	f.commit("👍🏽")
 	tick(s, b)
 	if text, from, to := shown(s.model, first); text != "Ayşe 👍🏽" || from != to {
-		t.Fatalf("after the second commit %q preedit %d..%d", text, from, to)
+		t.Fatalf("after the second commit %q underlined %d..%d", text, from, to)
+	}
+}
+
+// A keyboard marking committed text as composing again (to offer a
+// correction for the word at the caret) does not take it out of the value:
+// a pause handler reading the field sees every letter (CI run 46856604317
+// lost the "ö" here).
+func TestIMEBridgeRecomposingKeepsText(t *testing.T) {
+	s, b, f, first, _ := bridgeModel(t, "Aysşe 😀👍ö")
+	tick(s, b)
+	f.run()
+	f.compStart, f.compEnd = len(f.units)-1, len(f.units) // setComposingRegion over "ö"
+	f.report()
+	tick(s, b)
+	if text, _ := fieldText(s.model, first); text != "Aysşe 😀👍ö" {
+		t.Fatalf("value %q", text)
+	}
+	if _, from, to := shown(s.model, first); to-from != 1 {
+		t.Fatalf("underlined %d..%d", from, to)
 	}
 }
 
@@ -330,7 +347,7 @@ func TestIMEBridgeFocusChangeKeepsText(t *testing.T) {
 	}
 	// The program reads the composed text at once, before the platform
 	// reports the stop.
-	if text, _ := fieldText(s.model, first); text != "Ali Ve" {
+	if text, _ := fieldText(s.model, first); text != "Ali Ve" || s.model.composeID != 0 {
 		t.Fatalf("first field right after the focus moved %q", text)
 	}
 	f.run() // stop (finishes "Veli"), then start for the second field
@@ -457,8 +474,11 @@ func TestIMEBridgeActions(t *testing.T) {
 	}
 	pf.compose("x")
 	tick(ps, pb)
-	if m.preeditID != 0 {
+	if m.composeID != 0 {
 		t.Fatal("a password field showed composing text")
+	}
+	if text, _ := fieldText(m, password); text != "x" {
+		t.Fatalf("password value %q", text)
 	}
 	_ = first
 }

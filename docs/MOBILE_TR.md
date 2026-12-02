@@ -87,12 +87,12 @@ Dil değişmez. Aynı program masaüstü ve Android için derlenir.
   odaktayken metnini görünmez bir Android metin alanı tutar; klavye onu
   herhangi bir Android metin alanını düzenlediği gibi düzenler ve alan her
   değişiklikten sonra o metin alanında ne varsa tam olarak onu gösterir.
-  Yazma, silme, klavyenin düzeltmeleri ve birleştirilen metin (seçilene kadar
-  imleçte altı çizili gösterilir) tuşlar ne kadar hızlı gelirse gelsin alana
+  Yazma, silme, klavyenin düzeltmeleri ve birleştirilen metin (metnin
+  parçasıdır; klavye birleştirirken altı çizili gösterilir) tuşlar ne kadar hızlı gelirse gelsin alana
   sırasıyla ulaşır. Odak değişince klavyenin birleştirmekte olduğu metin
   korunur. Klavyeyi kapatmak (Geri) alanın odağını alır, ekranı kapatmaz.
-  Donanım klavyesi de yazar. TextArea, birleştirilen metni commit edilene
-  kadar göstermez. PasswordInput klavyeye bir parola tuttuğunu bildirir;
+  Donanım klavyesi de yazar. TextArea birleştirilen metni alt çizgisiz
+  gösterir. PasswordInput klavyeye bir parola tuttuğunu bildirir;
   klavye ondan öğrenmez ve öneri sunmaz. Program, düzenlenmekte olan bir
   alanın metnini değiştirirse masaüstünde olduğu gibi programın metni geçer.
 - **Duraklatma ve devam.** `GUI.onPause` ve `GUI.onResume`, uygulama arka

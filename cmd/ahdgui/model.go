@@ -241,16 +241,17 @@ type model struct {
 	// children while they are placed. Zero means no scroll offer is active.
 	wrapOffer int
 	widgets   map[int64]*widget
-	// preeditID is the field showing an input method's composing text
-	// preedit at its caret (a phone's keyboard; see ime.go), or 0.
-	preeditID int64
-	preedit   []rune
-	order     []int64 // creation order, which is also focus (Tab) order
-	root      int64
-	next      int64
-	focus     int64
-	pressed   int64
-	dirty     bool
+	// composeID is the field whose text from composeStart to composeEnd
+	// (in runes) a phone's keyboard is composing, shown underlined (see
+	// ime.go), or 0.
+	composeID                int64
+	composeStart, composeEnd int
+	order                    []int64 // creation order, which is also focus (Tab) order
+	root                     int64
+	next                     int64
+	focus                    int64
+	pressed                  int64
+	dirty                    bool
 	// phase moves an indeterminate progress bar. It advances only while one
 	// is visible, on the same frame tick that blinks the caret.
 	phase   int

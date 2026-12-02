@@ -88,12 +88,12 @@ for Android.
   field has the focus, its text is held by an invisible Android text field,
   which the keyboard edits as it edits any Android text field; after every
   change the field shows exactly what that text field holds. Typing,
-  deleting, the keyboard's corrections and composing text (shown underlined
-  at the caret until it is chosen) all reach the field, in order, however
+  deleting, the keyboard's corrections and composing text (part of the text,
+  underlined while the keyboard composes it) all reach the field, in order, however
   fast keys arrive. Text the keyboard is still composing is kept when the
   focus moves. Closing the keyboard (Back) takes the focus from the field and
   does not close the screen. A hardware keyboard types as well. A TextArea
-  does not show composing text until it is committed. A PasswordInput tells
+  shows composing text without the underline. A PasswordInput tells
   the keyboard that it holds a password, so the keyboard does not learn or
   suggest from it. If the program sets a field's text while it is being
   edited, the program's text wins, as on a desktop.
