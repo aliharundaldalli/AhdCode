@@ -58,7 +58,15 @@ GitHub's recorded SHA-256 (`a099cfa1…`, now pinned); `TestAndroidAPKContents`,
 `TestAndroidReleaseAPK`, package rules **pass**; `TestAndroidAppBundle`
 built, signed, verified and validated the bundle, then its own
 `build-apks` check failed (bundletool takes passwords only as `pass:`/`file:`;
-test fixed in `4c23502`). Run on `4c23502`: pending (CI run 46967401145).
+test fixed in `4c23502`).
+
+CI run 46967401145 (`4c23502`), Android job: `TestAndroidAppBundle` **pass**
+(bundle built, signed, verified, validated; the universal APK bundletool
+makes from it passes the release APK checks); `TestAndroidReleaseAPK`
+**pass**; on the emulator (`-count=3`): `TestAndroidDeviceRelease` **3/3**
+(release APK starts, takes taps and typing, pauses and resumes, `run-as`
+refused, no trace), GUI 3/3, Canvas 3/3, SQLite 3/3, Keyboard **2/3** — see
+F3 (§4.1).
 
 ### 3.2 iOS (macOS 15, Xcode 16.4)
 
@@ -72,7 +80,7 @@ iOS run 46963808349 (`1374150`), all steps **pass**:
 | `TestIOSSimulatorKeyboard` | in the Simulator, through the platform text field: `save 1 name=Ayşe Çığ 😀abcdefghijklmnopqrstuvwxyz s` (Turkish, emoji, 26 letters in one go, composition replaced by a commit, two deletions); `save 2 city=Konya` (composing text kept when the focus moves to another field); `paused 1 name=…sö` (pause handler sees a word still being composed — the iOS counterpart of D10); `resumed`; `save 3` unchanged |
 | `TestIOSSimulatorSQLite` | taps click Add; `rows 2` after the application is terminated and started again; `notes.db` in `Library/Application Support`, not in `Documents` |
 
-Run on `4c23502` (current head): pending (iOS run 46967401062).
+iOS run 46967401062 on `4c23502`: all steps **pass** again.
 
 Iterations that failed, and why (all fixed, none by loosening a test):
 
@@ -88,7 +96,7 @@ Iterations that failed, and why (all fixed, none by loosening a test):
 | --- | --- |
 | Local: every package except `internal/build` (Web, PWA, HTTP, SQLite, LSP, packaging, mobile, CLI, evaluator/REPL) | pass (one bundled-doc drift from an edit during the run, re-synced and re-run: pass) |
 | Local: `internal/build` (Phase 2 round, same code paths) | pass (1300 s) |
-| CI run on `4c23502`: core, native build suite, Windows x64, macOS ARM64/x64, Linux ARM64, real windows (Xvfb, Windows, macOS), MySQL, PostgreSQL, race coverage | pending (CI run 46967401145) |
+| CI run 46967401145 (`4c23502`): core and static checks, native build suite, Windows x64, macOS ARM64 and x64, Linux ARM64, real windows (Xvfb helper vs in-process, Windows, macOS), nested helper modules, MySQL 8.4, PostgreSQL 17/18, targeted race coverage, Android ARM64 probe | pass (all 19 jobs but Android) |
 
 `ahdcode run` and `ahdcode build` both compile natively; the behavior that
 differs between them is where the GUI, Graphics and SQLite engines run
@@ -106,10 +114,26 @@ existing agreement tests cover it: `TestGUIHelperAndInProcessModesAgree`,
 | Debug components in release | No test hooks, no trace switch, not debuggable (Android); no test hooks or trace switch (iOS); a release with test hooks is refused | `TestAndroidReleaseAPK`, `TestIOSDeviceLink`, `TestReleaseActivityHasNoTestCode`, `TestIOSShell` |
 | Debug key in release | Refused before signing (path/alias) and after signing (certificate) | `TestCheckSigningRefusals`, `TestBuildAPKRunsEveryStepInOrder` |
 | Permissions | None requested on either system | badging check; Info.plist check |
-| Sandbox and private files | Android: private files folder, `allowBackup=false`, release not readable through `run-as`; iOS: Application Support (not shown by the Files app), excluded from backups | `TestAndroidDeviceSQLite`, `TestAndroidDeviceRelease` (pending CI), `TestIOSSimulatorSQLite` |
+| Sandbox and private files | Android: private files folder, `allowBackup=false`, release not readable through `run-as`; iOS: Application Support (not shown by the Files app), excluded from backups | `TestAndroidDeviceSQLite`, `TestAndroidDeviceRelease` (3/3), `TestIOSSimulatorSQLite` |
 | Temporary files | Build folders removed on every return path; release build leaves no `ahdcode-*` folder | `TestAndroidReleaseAPK` |
 | Background data integrity | Pause handler runs on pause; it sees text still being composed (D10); iOS asks for background time | Phase 2 device tests; `TestIOSSimulatorKeyboard` |
 | Rapid repeated input | Touch queue lossless (R1); text input whole-snapshot (D7) on Android and iOS | Phase 2 §9–10; `TestIOSSimulatorKeyboard` burst |
+
+### 4.1 Open finding F3 (under investigation)
+
+Run 46967401145, `TestAndroidDeviceKeyboard`, third repetition: after the
+26-letter burst the trace shows the whole burst being composed
+(`ime composition 28 bytes` = `öabcdefghijklmnopqrstuvwxyz`); about six
+seconds later the composition ends and the keyboard closes, which matches
+the time of the test's tap on Save; but no touch of that tap reached the
+application's view, and the program wrote no `save 7`. The repetitions
+before passed, as did run 46861725463 (3/3). Unlike D7 the text was not
+altered; whether the tap was delivered elsewhere or the application
+stopped processing is not yet known: the screenshots and full device log
+are in the run's artifact, which this environment cannot download. The
+test now logs each tap's time and position and, on failure, the whole
+device log and the window list; the test itself is unchanged. Phase 3 is
+not complete while F3 is open.
 
 Known limits: a build interrupted by a signal can leave its temporary
 folder (same as desktop builds); iOS touches in CI are synthetic (the
@@ -137,11 +161,11 @@ verified only by the device procedure.
 
 | Criterion | Status |
 | --- | --- |
-| Android release APK/AAB | release APK: done (local + CI); AAB: built, signed and validated in CI; full check: pending (CI run 46967401145) |
+| Android release APK/AAB | done: release APK (local, CI, emulator 3/3) and App Bundle (CI) |
 | Signing and secrets handled safely | done (§4) |
 | iOS build/packaging works | done in CI for the Simulator and (unsigned) device link; signed device build untested (no identity) |
-| CI checks pass | pending (CI run 46967401145, iOS run 46967401062) |
-| D7 and D10 do not return | Android regression tests unchanged; iOS keyboard test covers both |
-| No desktop/Web regression | pending (CI run 46967401145) |
+| CI checks pass | iOS: yes (runs 46963808349, 46967401062); CI run 46967401145: every job but Android, whose keyboard test failed once in three (F3, open) |
+| D7 and D10 do not return | no altered text in any run; F3 (a lost Save tap after the burst) is open and blocks this line |
+| No desktop/Web regression | none found: local suites and all desktop, Web and database CI jobs pass (§3.3) |
 | Unverified areas stated | §2, §6 |
 | Distribution and test procedures documented | done |

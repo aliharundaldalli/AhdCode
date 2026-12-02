@@ -205,6 +205,21 @@ func (d *device) fail(format string, arguments ...any) {
 	if d.running() {
 		running = "running"
 	}
+	// The whole device log (every tag: input dispatch, ANRs, the input
+	// method) and the windows on screen, to tell a lost tap from a stalled
+	// application.
+	if whole, err := exec.Command(d.adb, "logcat", "-d", "-t", "400").CombinedOutput(); err == nil {
+		d.t.Logf("whole device log, last 400 lines:\n%s", whole)
+	}
+	if windows, err := exec.Command(d.adb, "shell", "dumpsys", "window", "windows").CombinedOutput(); err == nil {
+		var summary []string
+		for _, line := range strings.Split(string(windows), "\n") {
+			if strings.Contains(line, "Window #") || strings.Contains(line, "mFrame=") || strings.Contains(line, "isVisible") {
+				summary = append(summary, strings.TrimSpace(line))
+			}
+		}
+		d.t.Logf("windows:\n%s", strings.Join(summary, "\n"))
+	}
 	focus, _ := exec.Command(d.adb, "shell", "dumpsys", "window", "displays").CombinedOutput()
 	var focused []string
 	for _, line := range strings.Split(string(focus), "\n") {
@@ -301,6 +316,7 @@ func (d *device) tapColor(name string, r, g, b uint8) image.Rectangle {
 	d.t.Helper()
 	area := d.stableArea(name, r, g, b)
 	point := center(area)
+	d.t.Logf("%s tap %s at %v (area %v)", time.Now().UTC().Format("15:04:05.000"), name, point, area)
 	d.shell("input", "tap", strconv.Itoa(point.X), strconv.Itoa(point.Y))
 	return area
 }
