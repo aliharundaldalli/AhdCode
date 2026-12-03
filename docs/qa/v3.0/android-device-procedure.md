@@ -46,8 +46,21 @@ The phone must be listed as `device` (not `unauthorized`), and it must be the
 only device.
 
 ```bash
-AHDCODE_TEST_ANDROID=1 AHDCODE_TEST_ANDROID_DEVICE=1 AHDCODE_TEST_ANDROID_TARGETS=android-arm64 AHDCODE_TEST_SCREENSHOT_DIR=$PWD/arm64-screens go test -count=1 -v -timeout 60m -run 'TestAndroidAPKContents|TestAndroidDevice' ./internal/packaging
+AHDCODE_TEST_ANDROID=1 AHDCODE_TEST_ANDROID_DEVICE=1 AHDCODE_TEST_ANDROID_TARGETS=android-arm64 AHDCODE_TEST_SCREENSHOT_DIR=$PWD/arm64-screens go test -count=1 -v -timeout 90m -run 'TestAndroidAPKContents|TestAndroidReleaseAPK|TestAndroidDevice' ./internal/packaging 2>&1 | tee arm64-test.log
 ```
+
+This includes the release APK on the phone (`TestAndroidDeviceRelease`) and
+the F3 reproduction (`TestAndroidDeviceBurstThenSave`: fast typing then
+Save, 8 rounds with Back, rotation and the background). If any test fails,
+collect the device's state at once, before touching the phone:
+
+```bash
+tooling/android/collect_device_report.sh dev.ahdcode.test.keyboard arm64-report
+```
+
+It writes the device and build details, the whole device log, the input
+dispatcher's state (recent events, application-not-responding reports),
+the windows, the input method and a screenshot; it changes nothing.
 
 `AHDCODE_TEST_ANDROID_TARGETS=android-arm64` builds APKs with only the ARM64
 library, so a pass cannot come from another ABI. Confirm the phone's ABI:
@@ -57,8 +70,8 @@ library, so a pass cannot come from another ABI. Confirm the phone's ABI:
 ```
 
 Record for the report: phone model, Android version
-(`adb shell getprop ro.build.version.release`), ABI list, the test output
-(every `program wrote` line and the PASS/FAIL lines), and the screenshots.
+(`adb shell getprop ro.build.version.release`), ABI list, `arm64-test.log`,
+the screenshots, and the `arm64-report` folder of any failure.
 
 What the tests check is listed in [phase-2.md §3](phase-2.md#3-tests). The
 keyboard test opens the phone's own keyboard and types with key events; it

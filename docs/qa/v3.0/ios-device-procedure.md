@@ -64,6 +64,16 @@ the application's name) and, while the device is attached, in
 | 13 | canvas_app | Tap the Canvas's corners and center | The reported coordinates match the Canvas, not the screen |
 | 14 | any | Files app → On My iPhone | No AhdCode test application appears (its data is private) |
 
+If a check fails, collect the device's state before touching it again:
+
+```bash
+tooling/ios/collect_device_report.sh <UDID> 15 ios-report
+```
+
+It saves the device's details, its system log for the last 15 minutes
+(the application's output and UIKit's messages; open it with Console.app),
+crash reports (including watchdog terminations) and the display details.
+
 Record the device model, iOS version, the console lines and screenshots.
 A failure is reported with what happened; tests and expectations are not
 changed to pass.
