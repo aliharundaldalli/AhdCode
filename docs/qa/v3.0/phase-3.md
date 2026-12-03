@@ -160,8 +160,9 @@ instrumentation, F3's exact sequence (burst, Save straight after) ran 33
 times: 6 in each of runs 47156989325, 47164220287, 47172078475 and
 47178230343 (the keyboard test and the reproduction test's first round,
 three repetitions each; those runs stopped the reproduction test at its
-second round, on D13) and 9 in run 47184291522 (also its fifth round). The
-Save tap reached the activity, the queue and the GUI every time. Before D12 and D13 were
+second round, on D13) and 9 in each of runs 47184291522 and 47191631961
+(also its fifth round) — 42 in all. The Save tap reached the activity, the
+queue and the GUI every time. Before D12 and D13 were
 fixed, every failure the reproduction produced was one of them. F3's
 original trace (no touch at the view, the keyboard closing six seconds
 later, composition finished without AhdCode stopping it) is consistent
@@ -215,7 +216,7 @@ verified only by the device procedure.
 | Android release APK/AAB | done: release APK (local, CI, emulator 3/3) and App Bundle (CI) |
 | Signing and secrets handled safely | done (§4) |
 | iOS build/packaging works | done in CI for the Simulator and (unsigned) device link; signed device build untested (no identity) |
-| CI checks pass | CI run 47184291522 (`bd70fa3`) 20/20 with every Android device test 3/3; iOS run 47184291457 pass (one earlier iOS launch without output, §4.2) |
+| CI checks pass | CI runs 47184291522 (`bd70fa3`) and 47191631961 (`78600a0`) 20/20, every Android device test 3/3 in each; iOS runs 47184291457 and 47191631963 pass (one earlier iOS launch without output, §4.2) |
 | D7 and D10 do not return | no altered or lost text in any run on Android or iOS since the D12 fix; F3 open (not reproduced, cause not proven, §4.1) |
 | No desktop/Web regression | none found: local suites and all desktop, Web and database CI jobs pass (§3.3) |
 | Unverified areas stated | §2, §6 |
