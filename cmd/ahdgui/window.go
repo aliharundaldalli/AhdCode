@@ -277,6 +277,9 @@ func (w *window) Draw(screen *ebiten.Image) {
 		m.dirty = false
 		m.mu.Unlock()
 		bounds := img.Bounds()
+		if imeTrace != nil && (w.texture == nil || w.texture.Bounds().Size() != bounds.Size()) {
+			imeTrace("render %dx%d", bounds.Dx(), bounds.Dy())
+		}
 		if w.texture == nil || w.texture.Bounds().Dx() != bounds.Dx() || w.texture.Bounds().Dy() != bounds.Dy() {
 			if w.texture != nil {
 				w.texture.Deallocate()

@@ -765,6 +765,18 @@ func mainActivity(id string, testHooks, release bool) string {
         return handled;
     }
 
+    // Every key the window delivers to the activity, and which view has the
+    // focus then (the screen or the text field).
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (ScreenView.trace && event.getAction() == KeyEvent.ACTION_DOWN) {
+            android.util.Log.d("AhdCode", "activity key " + KeyEvent.keyCodeToString(event.getKeyCode()) + " focus "
+                + (getCurrentFocus() == null ? "none" : getCurrentFocus().getClass().getSimpleName())
+                + " late " + (android.os.SystemClock.uptimeMillis() - event.getEventTime()) + " ms");
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     // The main thread posts to itself every 100 ms; a longer gap is a stall
     // during which no touch can be delivered.
     private void startStallWatch() {

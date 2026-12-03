@@ -297,18 +297,65 @@ func find(picture image.Image, r, g, b uint8) (image.Rectangle, bool) {
 func (d *device) stableArea(name string, r, g, b uint8) image.Rectangle {
 	d.t.Helper()
 	var previous image.Rectangle
+	var seen []string
+	var last image.Image
 	for attempt := 0; attempt < 30; attempt++ {
-		area, found := find(d.screenshot("before-"+name), r, g, b)
+		last = d.screenshot("before-" + name)
+		area, found := find(last, r, g, b)
 		if found && area == previous {
 			return area
 		}
 		if found {
 			previous = area
+			seen = append(seen, area.String())
+		} else {
+			seen = append(seen, "none")
 		}
 		time.Sleep(400 * time.Millisecond)
 	}
+	// What the screen showed: the areas found in each attempt and a coarse
+	// map of the last screenshot, so the job log shows the screen.
+	d.t.Logf("%s areas seen: %s\nlast screen:\n%s", name, strings.Join(seen, " "), screenMap(last))
 	d.fail("no %s control (#%02X%02X%02X) is steadily on the screen", name, r, g, b)
 	return image.Rectangle{}
+}
+
+// screenMap draws a screenshot as 27 columns of characters, one per
+// block: C cyan, M magenta, Y yellow, G green, W white, K black, . other.
+func screenMap(picture image.Image) string {
+	if picture == nil {
+		return "(none)"
+	}
+	bounds := picture.Bounds()
+	const columns = 27
+	cell := max(bounds.Dx()/columns, 1)
+	var builder strings.Builder
+	for y := bounds.Min.Y + cell/2; y < bounds.Max.Y; y += cell {
+		for x := bounds.Min.X + cell/2; x < bounds.Max.X; x += cell {
+			pr, pg, pb, _ := picture.At(x, y).RGBA()
+			r, g, b := pr>>8, pg>>8, pb>>8
+			high := func(v uint32) bool { return v > 200 }
+			low := func(v uint32) bool { return v < 60 }
+			switch {
+			case low(r) && high(g) && high(b):
+				builder.WriteByte('C')
+			case high(r) && low(g) && high(b):
+				builder.WriteByte('M')
+			case high(r) && high(g) && low(b):
+				builder.WriteByte('Y')
+			case low(r) && high(g) && low(b):
+				builder.WriteByte('G')
+			case high(r) && high(g) && high(b):
+				builder.WriteByte('W')
+			case low(r) && low(g) && low(b):
+				builder.WriteByte('K')
+			default:
+				builder.WriteByte('.')
+			}
+		}
+		builder.WriteByte('\n')
+	}
+	return builder.String()
 }
 
 // tapColor taps the middle of the control drawn in that color.
@@ -652,6 +699,37 @@ func TestAndroidDeviceBurstThenSave(t *testing.T) {
 	d.expectExit()
 }
 
+// D12: keys typed at once after the tap that focuses a TextInput, before
+// the platform text field has taken the keyboard focus, must not be lost.
+// The release test lost the first of "Ok" this way (run 47156989325).
+func TestAndroidDeviceTypeRightAfterTap(t *testing.T) {
+	apk := buildTestAPK(t, "gui_app.ahd", "GUI Test", "dev.ahdcode.test.gui", deviceTargets())
+	d := newDevice(t, "dev.ahdcode.test.gui")
+	d.useSetting("show_ime_with_hard_keyboard", "0")
+	d.install(apk)
+	d.startLog()
+	d.launch()
+	d.expect("started")
+	input := d.stableArea("input", cyan[0], cyan[1], cyan[2])
+	save := d.stableArea("save", magenta[0], magenta[1], magenta[2])
+	want := ""
+	for round, word := range []string{"Ok", "Hi", "Yes", "Go"} {
+		// The tap and the first key in one shell command: the key arrives
+		// within milliseconds of the tap.
+		point := center(input)
+		d.shell("input tap " + strconv.Itoa(input.Max.X-12) + " " + strconv.Itoa(point.Y) + "; input text " + word[:1])
+		time.Sleep(150 * time.Millisecond)
+		d.shell("input", "text", word[1:])
+		time.Sleep(time.Second)
+		want += word
+		d.shell("input", "tap", strconv.Itoa(center(save).X), strconv.Itoa(center(save).Y))
+		d.expect(fmt.Sprintf("save %d name=%s", round+1, want))
+	}
+	d.key("KEYCODE_BACK")
+	d.expect("closed saves=4 pauses=0 resumes=0")
+	d.expectExit()
+}
+
 // A release APK, as published, on the device: it starts, takes taps and
 // typing, pauses and resumes, and ends; it is not debuggable, so its private
 // files cannot be read through adb (run-as), and it has no trace switch.
@@ -683,9 +761,16 @@ func TestAndroidDeviceRelease(t *testing.T) {
 	if err == nil || !strings.Contains(string(output), "not debuggable") {
 		t.Errorf("run-as on a release: %v %q", err, output)
 	}
+	// Only this application's own lines count: an application left running
+	// by an earlier test may still write its trace.
+	pid := strings.TrimSpace(d.shell("pidof", d.app))
+	if pid == "" {
+		t.Fatal("the release application is not running")
+	}
 	d.mu.Lock()
 	for _, line := range d.all {
-		if strings.Contains(line, "GoLog") && strings.Contains(line, "): host ") {
+		mine := strings.Contains(line, "( "+pid+"): host ") || strings.Contains(line, "("+pid+"): host ")
+		if strings.Contains(line, "GoLog") && mine {
 			t.Errorf("a release wrote the window loop's trace: %q", line)
 			break
 		}

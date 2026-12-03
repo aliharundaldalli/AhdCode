@@ -69,7 +69,7 @@ func TestReleaseActivityHasNoTestCode(t *testing.T) {
 	for _, hooks := range []bool{false, true} {
 		release := mainActivity("dev.ahdcode.app.x", hooks, true)
 		for _, unwanted := range []string{"ahdcode_trace", "IME_TEST", "Ahdmobile.trace", "startInputMethodTestHook",
-			"dispatchTouchEvent", "startStallWatch", "traceLine", "android.util.Log"} {
+			"dispatchTouchEvent", "dispatchKeyEvent", "startStallWatch", "traceLine", "android.util.Log"} {
 			if strings.Contains(release, unwanted) {
 				t.Fatalf("release activity (hooks %v) contains %q", hooks, unwanted)
 			}

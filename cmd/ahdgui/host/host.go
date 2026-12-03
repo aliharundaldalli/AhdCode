@@ -18,6 +18,7 @@ package host
 import (
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"sync"
@@ -381,8 +382,16 @@ func update(game Surface) (err error) {
 	return game.Update()
 }
 
+// drawnSize is the screen size of the last frame drawn; only the loop
+// goroutine uses it.
+var drawnSize image.Point
+
 func (loop) Draw(screen *ebiten.Image) {
 	defer frames.Add(1)
+	if size := screen.Bounds().Size(); size != drawnSize {
+		tracef("draw %dx%d (frame %d)", size.X, size.Y, frames.Load())
+		drawnSize = size
+	}
 	state.mu.Lock()
 	top := state.drawable()
 	state.mu.Unlock()
