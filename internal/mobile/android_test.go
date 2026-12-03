@@ -69,7 +69,7 @@ func TestReleaseActivityHasNoTestCode(t *testing.T) {
 	for _, hooks := range []bool{false, true} {
 		release := mainActivity("dev.ahdcode.app.x", hooks, true)
 		for _, unwanted := range []string{"ahdcode_trace", "IME_TEST", "Ahdmobile.trace", "startInputMethodTestHook",
-			"dispatchTouchEvent", "dispatchKeyEvent", "startStallWatch", "traceLine", "android.util.Log"} {
+			"dispatchTouchEvent", "activity key ", "startStallWatch", "traceLine", "android.util.Log"} {
 			if strings.Contains(release, unwanted) {
 				t.Fatalf("release activity (hooks %v) contains %q", hooks, unwanted)
 			}
@@ -88,7 +88,8 @@ func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
 	if hooked := mainActivity("dev.ahdcode.app.x", true, false); !strings.Contains(hooked, "\"android.permission.DUMP\"") || !strings.Contains(hooked, "dev.ahdcode.app.x.IME_TEST") {
 		t.Fatal("the test hook is missing or not restricted")
 	}
-	order := []string{"class ScreenView extends EbitenView", "Ahdmobile.touch(kind, id,", "keyCode == android.view.KeyEvent.KEYCODE_BACK",
+	order := []string{"class ScreenView extends EbitenView", "Ahdmobile.touch(kind, id,", "!event.isSystem() && (!held.isEmpty() || !Ahdmobile.inputSettled())",
+		"focus.dispatchKeyEvent(event)", "keyCode == android.view.KeyEvent.KEYCODE_BACK",
 		"Ahdmobile.start(getFilesDir()", "new ScreenView(this)", "setOnApplyWindowInsetsListener",
 		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
 		"Ahdmobile.onPause();", "view.suspendGame();", "view.resumeGame();", "Ahdmobile.onResume();", "Ahdmobile.back();"}

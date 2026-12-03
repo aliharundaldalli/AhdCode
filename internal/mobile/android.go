@@ -1143,6 +1143,77 @@ public class MainActivity extends Activity {
             return super.onTouchEvent(event);
         }
 
+        // A key that arrives before the program has handled the touches
+        // already reported is held, then delivered in order to the view
+        // that has the focus once it has (D12): a tap on a TextInput gives
+        // the focus to the text field only when the program takes the tap,
+        // and a key typed in between would otherwise reach the screen,
+        // which does not type into a field being edited. System keys (Back,
+        // Home, volume) are never held. A key is held at most 500 ms.
+        private final java.util.ArrayList<KeyEvent> held = new java.util.ArrayList<KeyEvent>();
+        private final Handler keys = new Handler(Looper.getMainLooper());
+        private long heldSince;
+        private boolean checking, delivering;
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (!delivering && !event.isSystem() && (!held.isEmpty() || !Ahdmobile.inputSettled())) {
+                if (held.isEmpty()) {
+                    heldSince = android.os.SystemClock.uptimeMillis();
+                }
+                held.add(new KeyEvent(event));
+                check();
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        private void check() {
+            if (checking) {
+                return;
+            }
+            checking = true;
+            keys.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    checking = false;
+                    if (held.isEmpty()) {
+                        return;
+                    }
+                    if (!Ahdmobile.inputSettled() && android.os.SystemClock.uptimeMillis() - heldSince < 500) {
+                        check();
+                        return;
+                    }
+                    // After what the program queued on this thread while it
+                    // handled the touches (giving the text field the focus).
+                    keys.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            deliver();
+                        }
+                    });
+                }
+            }, 8);
+        }
+
+        private void deliver() {
+            java.util.ArrayList<KeyEvent> events = new java.util.ArrayList<KeyEvent>(held);
+            held.clear();
+            View focus = ((Activity) getContext()).getCurrentFocus();
+            delivering = true;
+            try {
+                for (KeyEvent event : events) {
+                    if (focus == null || focus == this) {
+                        dispatchKeyEvent(event);
+                    } else {
+                        focus.dispatchKeyEvent(event);
+                    }
+                }
+            } finally {
+                delivering = false;
+            }
+        }
+
         // The Back key belongs to the activity, which reports it to the
         // program as the back gesture; the view must not consume it.
         @Override

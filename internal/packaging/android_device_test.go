@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -315,9 +316,39 @@ func (d *device) stableArea(name string, r, g, b uint8) image.Rectangle {
 	}
 	// What the screen showed: the areas found in each attempt and a coarse
 	// map of the last screenshot, so the job log shows the screen.
-	d.t.Logf("%s areas seen: %s\nlast screen:\n%s", name, strings.Join(seen, " "), screenMap(last))
+	d.t.Logf("%s areas seen: %s\nlast screen:\n%s\ncommonest colors: %s", name, strings.Join(seen, " "), screenMap(last), commonColors(last, 8))
 	d.fail("no %s control (#%02X%02X%02X) is steadily on the screen", name, r, g, b)
 	return image.Rectangle{}
+}
+
+// commonColors lists a screenshot's most frequent exact colors with their
+// pixel counts.
+func commonColors(picture image.Image, count int) string {
+	if picture == nil {
+		return "(none)"
+	}
+	counts := map[[3]uint8]int{}
+	bounds := picture.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, g, b, _ := picture.At(x, y).RGBA()
+			counts[[3]uint8{uint8(r >> 8), uint8(g >> 8), uint8(b >> 8)}]++
+		}
+	}
+	type entry struct {
+		color [3]uint8
+		count int
+	}
+	var entries []entry
+	for color, n := range counts {
+		entries = append(entries, entry{color, n})
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].count > entries[j].count })
+	var parts []string
+	for _, e := range entries[:min(count, len(entries))] {
+		parts = append(parts, fmt.Sprintf("#%02X%02X%02X×%d", e.color[0], e.color[1], e.color[2], e.count))
+	}
+	return strings.Join(parts, " ")
 }
 
 // screenMap draws a screenshot as 27 columns of characters, one per

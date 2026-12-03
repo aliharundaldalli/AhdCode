@@ -249,11 +249,14 @@ type touchEvent struct {
 func Touch(kind, id int, x, y float64) {
 	touches.Lock()
 	defer touches.Unlock()
+	reportedTouches.Add(1)
 	if len(touches.events) >= maxTouchEvents {
 		kept := touches.events[:0]
 		for _, event := range touches.events {
 			if event.kind != 1 {
 				kept = append(kept, event)
+			} else {
+				takenTouches.Add(1) // dropped: it will never be taken
 			}
 		}
 		touches.events = kept
@@ -275,6 +278,7 @@ func NextTouch() (kind, id int, x, y float64, ok bool) {
 	}
 	event := touches.events[0]
 	touches.events = touches.events[1:]
+	takenTouches.Add(1)
 	x, y = event.x, event.y
 	if touches.imageW > 0 && touches.imageH > 0 && touches.outsideW > 0 && touches.outsideH > 0 {
 		scale := math.Min(touches.outsideW/touches.imageW, touches.outsideH/touches.imageH)
@@ -319,11 +323,27 @@ var (
 // loop is the one game Ebitengine runs.
 type loop struct{}
 
+// A key that reaches the screen right after a tap must go where that tap
+// puts the focus (D12): a tap on a TextInput moves the keyboard focus to
+// the platform text field, but only once the window loop has taken the
+// tap. The platform asks TouchesSettled before it delivers a key: it is
+// true once every touch it reported has been taken by an update that has
+// finished, so whatever that update started (a text field) is already
+// queued on the platform's thread.
+var reportedTouches, takenTouches, settledTouches atomic.Int64
+
+// TouchesSettled reports whether every touch reported so far has been
+// handled by a finished update of the window loop.
+func TouchesSettled() bool { return settledTouches.Load() >= reportedTouches.Load() }
+
 // lastUpdate is when the loop last updated; only the loop goroutine uses
 // it. A gap longer than a few frames is traced: no input is read meanwhile.
 var lastUpdate time.Time
 
 func (loop) Update() error {
+	// Whatever this update takes from the touch queue is handled when it
+	// returns.
+	defer func() { settledTouches.Store(takenTouches.Load()) }()
 	if now := time.Now(); trace.Load() {
 		if !lastUpdate.IsZero() && now.Sub(lastUpdate) > 400*time.Millisecond {
 			tracef("loop gap %d ms", now.Sub(lastUpdate).Milliseconds())

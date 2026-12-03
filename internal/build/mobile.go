@@ -93,6 +93,11 @@ func Trace(on bool) { host.SetTrace(on) }
 // 2 up, 3 cancel, for finger id at (x, y) in device-independent pixels.
 func Touch(kind, id int, x, y float64) { host.Touch(kind, id, x, y) }
 
+// InputSettled reports whether the window loop has handled every touch
+// reported so far; the activity holds a key that arrives before then, so
+// that it reaches the view the touch gave the focus to.
+func InputSettled() bool { return host.TouchesSettled() }
+
 // TextInput is the activity's text field, which holds the text of the
 // focused GUI text field while the on-screen keyboard edits it. Its methods
 // must return at once and act on the activity's thread, in call order;

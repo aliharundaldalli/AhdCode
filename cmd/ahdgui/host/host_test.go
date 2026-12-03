@@ -242,3 +242,35 @@ func TestFullTouchQueueDropsOnlyMoves(t *testing.T) {
 		t.Fatalf("downs %d ups %d", downs, ups)
 	}
 }
+
+// D12: touches are settled only once an update that took them has
+// finished; a dropped move counts as handled.
+func TestTouchesSettled(t *testing.T) {
+	for NextTouchDrain() {
+	}
+	settledTouches.Store(takenTouches.Load())
+	reportedTouches.Store(takenTouches.Load())
+	if !TouchesSettled() {
+		t.Fatal("nothing reported, yet not settled")
+	}
+	Touch(0, 0, 1, 1)
+	Touch(2, 0, 1, 1)
+	if TouchesSettled() {
+		t.Fatal("settled before the loop took the touches")
+	}
+	NextTouch()
+	NextTouch()
+	if TouchesSettled() {
+		t.Fatal("settled before the update finished")
+	}
+	settledTouches.Store(takenTouches.Load()) // what loop.Update does when it returns
+	if !TouchesSettled() {
+		t.Fatal("not settled after the update")
+	}
+}
+
+// NextTouchDrain empties the queue for a test.
+func NextTouchDrain() bool {
+	_, _, _, _, ok := NextTouch()
+	return ok
+}
