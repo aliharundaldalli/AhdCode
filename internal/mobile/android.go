@@ -740,9 +740,68 @@ func mainActivity(id string, testHooks, release bool) string {
         if (getIntent() != null && getIntent().getBooleanExtra("ahdcode_trace", false)) {
             Ahdmobile.trace(true);
             ScreenView.trace = true;
+            startStallWatch();
         }`
+	// diagnostics measure, in a traced debug build, each stage a touch goes
+	// through before it reaches the program: the activity (and how late it
+	// arrives there), the main thread (stalls), window focus and keyboard
+	// insets. A release build has none of it.
+	diagnostics := `
+    // Every touch the window delivers to the activity, how long after the
+    // event it arrives, and whether a view took it.
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean traced = ScreenView.trace && event.getActionMasked() != MotionEvent.ACTION_MOVE;
+        if (traced) {
+            android.util.Log.d("AhdCode", "activity touch " + event.getActionMasked() + " at " + event.getX() + ","
+                + event.getY() + " t=" + event.getEventTime() + " late "
+                + (android.os.SystemClock.uptimeMillis() - event.getEventTime()) + " ms");
+        }
+        boolean handled = super.dispatchTouchEvent(event);
+        if (traced) {
+            android.util.Log.d("AhdCode", "activity touch " + event.getActionMasked() + " handled " + handled
+                + " focus " + (getCurrentFocus() == null ? "none" : getCurrentFocus().getClass().getSimpleName()));
+        }
+        return handled;
+    }
+
+    // The main thread posts to itself every 100 ms; a longer gap is a stall
+    // during which no touch can be delivered.
+    private void startStallWatch() {
+        final Handler handler = new Handler(Looper.getMainLooper());
+        handler.post(new Runnable() {
+            private long last = android.os.SystemClock.uptimeMillis();
+
+            @Override
+            public void run() {
+                long now = android.os.SystemClock.uptimeMillis();
+                if (now - last > 400) {
+                    android.util.Log.d("AhdCode", "main thread stalled " + (now - last - 100) + " ms until " + now);
+                }
+                last = now;
+                handler.postDelayed(this, 100);
+            }
+        });
+    }
+
+    private static void traceLine(String text) {
+        if (ScreenView.trace) {
+            android.util.Log.d("AhdCode", text);
+        }
+    }
+`
+	focusTrace := `
+        traceLine("window focus " + focused + " t=" + android.os.SystemClock.uptimeMillis());`
+	insetsTrace := `
+                    traceLine("insets ime " + insets.getInsets(WindowInsets.Type.ime()).bottom + " visible "
+                        + insets.isVisible(WindowInsets.Type.ime()) + " t=" + android.os.SystemClock.uptimeMillis());`
+	touchTrace := `                if (trace && kind != 1) {
+                    android.util.Log.d("AhdCode", "touch " + kind + " id " + id + " at "
+                        + event.getX(i) + "," + event.getY(i) + " t=" + event.getEventTime());
+                }
+`
 	if release {
-		trace = ""
+		trace, diagnostics, focusTrace, insetsTrace, touchTrace = "", "", "", "", ""
 	}
 	return `package ` + id + `;
 
@@ -1067,11 +1126,7 @@ public class MainActivity extends Activity {
                     kind = 1;
                 }
                 int id = event.getPointerId(i);
-                if (trace && kind != 1) {
-                    android.util.Log.d("AhdCode", "touch " + kind + " id " + id + " at "
-                        + event.getX(i) + "," + event.getY(i) + " t=" + event.getEventTime());
-                }
-                Ahdmobile.touch(kind, id, event.getX(i) / density, event.getY(i) / density);
+` + touchTrace + `                Ahdmobile.touch(kind, id, event.getX(i) / density, event.getY(i) / density);
             }
             return super.onTouchEvent(event);
         }
@@ -1113,7 +1168,7 @@ public class MainActivity extends Activity {
                 if (Build.VERSION.SDK_INT >= 30) {
                     Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                    v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                    v.setPadding(safe.left, safe.top, safe.right, safe.bottom);` + insetsTrace + `
                 } else {
                     v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                         insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -1142,7 +1197,7 @@ public class MainActivity extends Activity {
     // it again when the focus comes back (from the background, a dialog).
     @Override
     public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);
+        super.onWindowFocusChanged(focused);` + focusTrace + `
         if (focused && field != null) {
             field.showKeyboard();
         }
@@ -1153,7 +1208,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         Ahdmobile.back();
     }
-` + hook + `}
+` + diagnostics + hook + `}
 `
 }
 

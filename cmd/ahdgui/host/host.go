@@ -318,7 +318,17 @@ var (
 // loop is the one game Ebitengine runs.
 type loop struct{}
 
+// lastUpdate is when the loop last updated; only the loop goroutine uses
+// it. A gap longer than a few frames is traced: no input is read meanwhile.
+var lastUpdate time.Time
+
 func (loop) Update() error {
+	if now := time.Now(); trace.Load() {
+		if !lastUpdate.IsZero() && now.Sub(lastUpdate) > 400*time.Millisecond {
+			tracef("loop gap %d ms", now.Sub(lastUpdate).Milliseconds())
+		}
+		lastUpdate = now
+	}
 	state.mu.Lock()
 	top, visible, stop := state.step(backRequested.Swap(false) || (running.Load() && ebiten.IsWindowBeingClosed()), programDone.Load())
 	state.mu.Unlock()

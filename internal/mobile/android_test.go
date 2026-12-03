@@ -61,12 +61,15 @@ func TestManifestEscapesTheLabelAndAsksForNothing(t *testing.T) {
 // switch, even when hooks are asked for.
 func TestReleaseActivityHasNoTestCode(t *testing.T) {
 	debug := mainActivity("dev.ahdcode.app.x", false, false)
-	if !strings.Contains(debug, "ahdcode_trace") {
-		t.Fatal("the debug activity lost its trace switch")
+	for _, want := range []string{"ahdcode_trace", "dispatchTouchEvent", "startStallWatch", "window focus", "insets ime"} {
+		if !strings.Contains(debug, want) {
+			t.Fatalf("the debug activity lacks %q", want)
+		}
 	}
 	for _, hooks := range []bool{false, true} {
 		release := mainActivity("dev.ahdcode.app.x", hooks, true)
-		for _, unwanted := range []string{"ahdcode_trace", "IME_TEST", "Ahdmobile.trace", "startInputMethodTestHook"} {
+		for _, unwanted := range []string{"ahdcode_trace", "IME_TEST", "Ahdmobile.trace", "startInputMethodTestHook",
+			"dispatchTouchEvent", "startStallWatch", "traceLine", "android.util.Log"} {
 			if strings.Contains(release, unwanted) {
 				t.Fatalf("release activity (hooks %v) contains %q", hooks, unwanted)
 			}

@@ -127,6 +127,12 @@ func (w *window) pollMouse() {
 		double := w.lastClick >= 0 && w.ticks-w.lastClick <= 15 && absInt(x-w.lastX) < 4 && absInt(y-w.lastY) < 4
 		w.lastClick, w.lastX, w.lastY = w.ticks, x, y
 		s.model.pressAt(x, y, double)
+		if imeTrace != nil {
+			s.model.mu.Lock()
+			focus := s.model.focus
+			s.model.mu.Unlock()
+			imeTrace("pointer press at %d,%d; focus %d", x, y, focus)
+		}
 		s.reportSort()
 		s.menuActivated(s.model.takeMenu())
 	} else if pointer.pressed {
@@ -135,7 +141,11 @@ func (w *window) pollMouse() {
 		s.model.hover(x, y)
 	}
 	if pointer.justReleased {
-		s.clicked(s.model.release(x, y))
+		clicked := s.model.release(x, y)
+		if imeTrace != nil {
+			imeTrace("pointer release at %d,%d; click %d", x, y, clicked)
+		}
+		s.clicked(clicked)
 	}
 	if kind, id, gx, gy, ok := s.model.takePointer(); ok {
 		s.emitPointer(kind, id, gx, gy)

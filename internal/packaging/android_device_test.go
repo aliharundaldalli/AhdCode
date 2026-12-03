@@ -575,6 +575,83 @@ func TestAndroidDeviceGUI(t *testing.T) {
 	d.expectExit()
 }
 
+// F3: a tap on Save right after keys typed milliseconds apart must click
+// Save, every time, and the saved text must be exactly what was typed.
+// The run that showed F3 lost one such tap in 3 repetitions; this test
+// repeats the sequence with the same timing, alone and combined with fast
+// deletion, closing the keyboard, rotation and the background. Each step
+// is traced (the activity, the main thread, the window loop, the GUI), so a
+// lost tap shows where it stopped.
+func TestAndroidDeviceBurstThenSave(t *testing.T) {
+	apk := buildTestAPK(t, "keyboard_app.ahd", "Keyboard Test", "dev.ahdcode.test.keyboard", deviceTargets())
+	d := newDevice(t, "dev.ahdcode.test.keyboard")
+	d.install(apk)
+	d.useSetting("show_ime_with_hard_keyboard", "1")
+	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
+	d.shell("settings", "put", "system", "user_rotation", "0")
+	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
+	d.startLog()
+	d.launch()
+	d.expect("started")
+
+	const alphabet = "abcdefghijklmnopqrstuvwxyz"
+	saves, pauses := 0, 0
+	save := func(want string) {
+		t.Helper()
+		saves++
+		d.tap("save", magenta)
+		d.expect(fmt.Sprintf("save %d name=%s", saves, want))
+	}
+	burst := func() {
+		t.Helper()
+		d.tapEnd("input", cyan)
+		d.waitKeyboard(true)
+		time.Sleep(time.Second)
+		d.forget()
+		t.Logf("%s burst", time.Now().UTC().Format("15:04:05.000"))
+		d.shell("input", "text", alphabet)
+		time.Sleep(2 * time.Second)
+	}
+	clear := func() {
+		t.Helper()
+		d.tapEnd("input", cyan)
+		d.waitKeyboard(true)
+		time.Sleep(time.Second)
+		d.shell("input", "keyevent", strings.TrimSpace(strings.Repeat("KEYCODE_DEL ", len(alphabet))))
+		time.Sleep(2 * time.Second)
+		save("")
+	}
+	for round := 1; round <= 8; round++ {
+		burst()
+		switch round % 4 {
+		case 1: // Save straight after the burst, as in F3.
+		case 2: // Close the keyboard first.
+			d.key("KEYCODE_BACK")
+			d.waitKeyboard(false)
+		case 3: // Rotate, and back.
+			d.shell("settings", "put", "system", "user_rotation", "1")
+			time.Sleep(3 * time.Second)
+			d.shell("settings", "put", "system", "user_rotation", "0")
+			time.Sleep(3 * time.Second)
+		case 0: // The background, and back.
+			pauses++
+			d.key("KEYCODE_HOME")
+			d.expect(fmt.Sprintf("paused %d name=%s", pauses, alphabet))
+			d.launch()
+			d.expectCount("resumed", pauses)
+		}
+		save(alphabet)
+		clear()
+	}
+	if d.keyboardShown() {
+		d.key("KEYCODE_BACK")
+		d.waitKeyboard(false)
+	}
+	d.key("KEYCODE_BACK")
+	d.expect("closed name=")
+	d.expectExit()
+}
+
 // A release APK, as published, on the device: it starts, takes taps and
 // typing, pauses and resumes, and ends; it is not debuggable, so its private
 // files cannot be read through adb (run-as), and it has no trace switch.
