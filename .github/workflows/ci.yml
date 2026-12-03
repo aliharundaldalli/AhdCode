@@ -55,9 +55,9 @@ jobs:
           python3 -B tooling/distribution/build.py --platform linux --without-bundled-runtimes --without-vsix --output "$RUNNER_TEMP/linux-dist"
           (cd "$RUNNER_TEMP/linux-dist" && sha256sum -c SHA256SUMS.txt)
           mkdir -p "$RUNNER_TEMP/linux-extract" "$RUNNER_TEMP/linux-sqlite"
-          tar -xzf "$RUNNER_TEMP/linux-dist/AhdCode-2.12.0-linux-amd64.tar.gz" -C "$RUNNER_TEMP/linux-extract"
-          sh "$RUNNER_TEMP/linux-extract/AhdCode-2.12.0-linux-amd64/install.sh" --prefix "$RUNNER_TEMP/ahd-linux-test"
-          test "$("$RUNNER_TEMP/ahd-linux-test/bin/ahdcode" version)" = 'AhdCode v2.12.0'
+          tar -xzf "$RUNNER_TEMP/linux-dist/AhdCode-3.0.0-rc.1-linux-amd64.tar.gz" -C "$RUNNER_TEMP/linux-extract"
+          sh "$RUNNER_TEMP/linux-extract/AhdCode-3.0.0-rc.1-linux-amd64/install.sh" --prefix "$RUNNER_TEMP/ahd-linux-test"
+          test "$("$RUNNER_TEMP/ahd-linux-test/bin/ahdcode" version)" = 'AhdCode v3.0.0-rc.1'
           printf '%s\n' \
             'bring SQLite' \
             'from SQLite bring (Database, SQLiteValue)' \
@@ -107,7 +107,7 @@ jobs:
         run: |
           go build -trimpath -o "$RUNNER_TEMP/ahdcode" ./cmd/ahdcode
           go build -trimpath -o "$RUNNER_TEMP/ahdsqlite" ./cmd/ahdsqlite
-          test "$("$RUNNER_TEMP/ahdcode" version)" = 'AhdCode v2.12.0'
+          test "$("$RUNNER_TEMP/ahdcode" version)" = 'AhdCode v3.0.0-rc.1'
           echo "AHDCODE_BIN=$RUNNER_TEMP/ahdcode" >> "$GITHUB_ENV"
           echo "AHDCODE_SQLITE_RUNTIME=$RUNNER_TEMP/ahdsqlite" >> "$GITHUB_ENV"
 
@@ -139,10 +139,10 @@ jobs:
           ln -sfn versions/2.9.0 "$HOME/Library/AhdCode/current"
           ln -sfn ../current/bin/ahdcode "$HOME/Library/AhdCode/bin/ahdcode"
           printf 'preserve-me\n' > "$HOME/Library/Application Support/ahdcode/keep.txt"
-          /usr/sbin/installer -pkg "$RUNNER_TEMP/macos-dist/AhdCode-2.12.0-macos-arm64-unsigned.pkg" -target CurrentUserHomeDirectory
+          /usr/sbin/installer -pkg "$RUNNER_TEMP/macos-dist/AhdCode-3.0.0-rc.1-macos-arm64-unsigned.pkg" -target CurrentUserHomeDirectory
           test -x "$HOME/Library/AhdCode/versions/2.9.0/bin/ahdcode"
-          test "$(env -u AHDCODE_BIN -u AHDCODE_SQLITE_RUNTIME "$HOME/Library/AhdCode/bin/ahdcode" version)" = 'AhdCode v2.12.0'
-          test "$(readlink "$HOME/Library/AhdCode/current")" = 'versions/2.12.0'
+          test "$(env -u AHDCODE_BIN -u AHDCODE_SQLITE_RUNTIME "$HOME/Library/AhdCode/bin/ahdcode" version)" = 'AhdCode v3.0.0-rc.1'
+          test "$(readlink "$HOME/Library/AhdCode/current")" = 'versions/3.0.0-rc.1'
           test "$(grep -c '^# >>> AhdCode PATH >>>$' "$HOME/.zshrc")" = '1'
           sh "$HOME/Library/AhdCode/current/install.sh" --uninstall
           test ! -e "$HOME/Library/AhdCode"
@@ -179,7 +179,7 @@ jobs:
           go build -trimpath -o "$env:RUNNER_TEMP\ahdcode.exe" ./cmd/ahdcode
           go build -trimpath -o "$env:RUNNER_TEMP\ahdsqlite.exe" ./cmd/ahdsqlite
           $ver = (& "$env:RUNNER_TEMP\ahdcode.exe" version).Trim()
-          if ($ver -ne 'AhdCode v2.12.0') { throw "Unexpected version: $ver" }
+          if ($ver -ne 'AhdCode v3.0.0-rc.1') { throw "Unexpected version: $ver" }
           "AHDCODE_BIN=$env:RUNNER_TEMP\ahdcode.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "AHDCODE_SQLITE_RUNTIME=$env:RUNNER_TEMP\ahdsqlite.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -213,7 +213,7 @@ jobs:
           $distDir = Join-Path $env:RUNNER_TEMP 'win-dist'
           python -B tooling/distribution/build.py --platform windows --without-bundled-runtimes --without-vsix --output $distDir
           if ($LASTEXITCODE -ne 0) { throw "build.py exited with $LASTEXITCODE" }
-          $exe = Join-Path $distDir 'AhdCode-2.12.0-windows-x64.exe'
+          $exe = Join-Path $distDir 'AhdCode-3.0.0-rc.1-windows-x64.exe'
           if (-not (Test-Path $exe)) { throw "Missing $exe" }
           $env:AHDCODE_WINDOWS_SETUP = $exe
           go test -v -count=1 ./tooling/distribution/winsetup
@@ -223,7 +223,7 @@ jobs:
           Remove-Item Env:AHDCODE_SQLITE_RUNTIME -ErrorAction SilentlyContinue
           $installed = Join-Path $env:LOCALAPPDATA 'AhdCode\bin\ahdcode.exe'
           $ver = (& $installed version).Trim()
-          if ($ver -ne 'AhdCode v2.12.0') { throw "Unexpected installed version: $ver" }
+          if ($ver -ne 'AhdCode v3.0.0-rc.1') { throw "Unexpected installed version: $ver" }
           $smokeDir = Join-Path $env:RUNNER_TEMP 'win-sqlite'
           New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
           $code = @(
@@ -270,7 +270,7 @@ jobs:
           test "$(go env GOHOSTARCH)" = "${{ matrix.goarch }}"
           go build -trimpath -o "$RUNNER_TEMP/ahdcode" ./cmd/ahdcode
           go build -trimpath -o "$RUNNER_TEMP/ahdsqlite" ./cmd/ahdsqlite
-          test "$("$RUNNER_TEMP/ahdcode" version)" = 'AhdCode v2.12.0'
+          test "$("$RUNNER_TEMP/ahdcode" version)" = 'AhdCode v3.0.0-rc.1'
           echo "AHDCODE_BIN=$RUNNER_TEMP/ahdcode" >> "$GITHUB_ENV"
           echo "AHDCODE_SQLITE_RUNTIME=$RUNNER_TEMP/ahdsqlite" >> "$GITHUB_ENV"
       - name: Run native compiler, editor and application regressions
