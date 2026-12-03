@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased (v3.0 development)
+## v3.0.0-rc.1 (release candidate; not yet published)
+
+Release notes: [English](docs/RELEASE_3.0.0-rc.1.md), [Türkçe](docs/RELEASE_3.0.0-rc.1_TR.md).
+
+Added: release packages for Android: `--release --keystore <file> --key-alias <alias>` signs with your key (passwords only from `AHDCODE_ANDROID_KEYSTORE_PASSWORD`/`AHDCODE_ANDROID_KEY_PASSWORD`, never on a command line), refuses the debug key and test hooks, and builds a non-debuggable APK or, with `--format aab`, an App Bundle (needs Google's bundletool, `AHDCODE_BUNDLETOOL`). See [Mobile](docs/MOBILE.md#debug-and-release-packages).
+
+Added: iOS applications, built on macOS with Xcode: `--target ios-simulator` (a .app for the Simulator) and `--target ios-arm64` (an .ipa for iPhone and iPad, signed with `--sign-identity` and `--provisioning-profile`). See [Mobile](docs/MOBILE.md#ios).
+
+Fixed (Android): a key typed right after the tap that focuses a text field could be lost, because it reached the screen before the text field had the focus (D12); such keys are now held until the tap is handled and delivered in order.
+
+Fixed (Android): after keys (a hardware keyboard, Back, fast typing) the whole application could be drawn 12% darker, Android's focus highlight over the full-screen view (D13); the screen and the text field no longer show it.
 
 Fixed: `JSON.parse` and `JSON.read` rejected a valid escaped surrogate pair such as `"\ud83d\ude00"` and could corrupt the text after one; the native runtime and the evaluator now decode pairs to one character and unpaired surrogates to U+FFFD. See [JSON](docs/JSON.md#parsing-and-reading).
 

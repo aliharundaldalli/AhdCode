@@ -68,6 +68,7 @@ var documentationManifest = []string{
 	"RELEASE_2.10.0.md",
 	"RELEASE_2.11.0.md",
 	"RELEASE_2.12.0.md",
+	"RELEASE_3.0.0-rc.1.md",
 	"REPL.md",
 	"REQUIRE.md",
 	"SECURITY.md",

@@ -16,10 +16,15 @@ veritabanı modülleri, GUI'si, Graphics'i, etkileşimli Plot görüntüleyicisi
 masaüstü uygulaması paketlemesiyle gelir. Küçük bir topluluk tarafından
 pratikte kullanılmaktadır; yaygın (mainstream) bir dil değildir.
 
-Bu sürüm, bağımsız denetleyiciyi (`ahdcode check`), SQLite açılış
-seçeneklerini, sınırlı LSP taraması ve güvenli yeniden adlandırmayı,
-HTTP/dosya yalıtım sertleştirmelerini ve platform güvenilirliği
-iyileştirmelerini içeren **v2.12.0** sürümüdür.
+Bu, 3.0'ın ilk sürüm adayı olan **v3.0.0-rc.1** sürümüdür: aynı programlar
+Android uygulaması (hata ayıklama ve yayın APK'ları, App Bundle) ve iOS
+uygulaması (Simülatör ve iPhone/iPad) olarak paketlenir; GUI, Graphics ve
+SQLite uygulamanın içinde çalışır. Bir sürüm adayıdır: güvenmeden önce
+bilinen sorunlarıyla birlikte [sürüm notlarını](docs/RELEASE_3.0.0-rc.1_TR.md)
+okuyun. Güncel kararlı sürüm, bağımsız denetleyiciyi (`ahdcode check`),
+SQLite açılış seçeneklerini, sınırlı LSP taramasını ve güvenli yeniden
+adlandırmayı, HTTP/dosya yalıtım sertleştirmelerini ve platform
+güvenilirliği iyileştirmelerini içeren v2.12.0'dır.
 [Sürüm notlarına](docs/RELEASE_2.12.0_TR.md) ve
 [geçiş kılavuzuna](docs/UPGRADE_2.12_TR.md) bakın.
 

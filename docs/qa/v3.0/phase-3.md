@@ -175,17 +175,28 @@ keyboard on the CI emulator, keys reach the activity up to 1.6 s after
 they were made; the application's main thread then stalls up to ~700 ms
 when the keyboard closes. No key was lost or reordered in any run.
 
-### 4.2 iOS: one launch without output
+### 4.2 Finding I4: one iOS launch without output
 
-iOS run 47178230273: `TestIOSSimulatorKeyboard` got no console output at
-all within 60 s of launching (not even the window loop's first lines); the
-SQLite test right after it in the same Simulator passed. In passing runs
-the application wrote `started` 6–8.5 minutes after the Simulator was
-chosen (packaging included), so whether this launch was slow, crashed or
-lost its console is unknown. The timeout is unchanged; the test now logs
-the launch time and, on such a failure, whether the process runs, its
-Simulator log and any crash report. Run 47172078452 was cancelled without
-a runner (I1).
+iOS run 47178230273, `TestIOSSimulatorKeyboard`: no console output at all
+within 60 s of launching (not even the window loop's first lines). The
+same job's timeline:
+
+| Time | Event |
+| --- | --- |
+| 18:54:24 | Simulator chosen (booted), packaging starts |
+| ≈18:58:28 | application installed and launched (60 s before the failure) |
+| 18:59:28 | no output after 60 s; test fails |
+| 19:04:30 | test ends: its cleanup (`simctl terminate`, `simctl uninstall`) took about 5 minutes |
+| 19:04:47 – 19:11:31 | `TestIOSSimulatorSQLite` in the same Simulator launches and passes |
+
+In passing runs that log the launch time, the first output came 7 s
+(keyboard) and 3.5 s (SQLite) after launch (run 47191631963). A launch
+without any output for 60 s, together with `simctl` commands taking
+minutes, points at the Simulator service on the runner rather than at the
+application; it is not proven, and the timeout is unchanged. Recorded on
+recurrence: the launch time, any `simctl` call or cleanup over 30 s, whether
+the process runs, its Simulator log and any crash report. It has not
+recurred in the runs since (47184291457, 47191631963).
 
 Known limits: a build interrupted by a signal can leave its temporary
 folder (same as desktop builds); iOS touches in CI are synthetic (the
@@ -217,6 +228,7 @@ verified only by the device procedure.
 | Signing and secrets handled safely | done (§4) |
 | iOS build/packaging works | done in CI for the Simulator and (unsigned) device link; signed device build untested (no identity) |
 | CI checks pass | CI runs 47184291522 (`bd70fa3`) and 47191631961 (`78600a0`) 20/20, every Android device test 3/3 in each; iOS runs 47184291457 and 47191631963 pass (one earlier iOS launch without output, §4.2) |
+| RC1 readiness | see [rc1-readiness.md](rc1-readiness.md) |
 | D7 and D10 do not return | no altered or lost text in any run on Android or iOS since the D12 fix; F3 open (not reproduced, cause not proven, §4.1) |
 | No desktop/Web regression | none found: local suites and all desktop, Web and database CI jobs pass (§3.3) |
 | Unverified areas stated | §2, §6 |

@@ -16,10 +16,14 @@ modules, GUI, Graphics, interactive Plot viewer, and desktop application
 packaging. It is used in practice by a small community; it is not a
 mainstream language.
 
-This is **v2.12.0**, featuring the standalone checker (`ahdcode check`),
-SQLite opening options, bounded LSP discovery and edits, HTTP/file isolation
-hardening, and cross-platform reliability. See the
-[release notes](RELEASE_2.12.0.md) and [upgrade guide](UPGRADE_2.12.md).
+This is **v3.0.0-rc.1**, the first release candidate of 3.0: the same
+programs packaged as Android applications (debug and release APKs, App
+Bundles) and iOS applications (Simulator and iPhone/iPad), with the GUI,
+Graphics and SQLite running inside the application. It is a release
+candidate: read its [release notes](RELEASE_3.0.0-rc.1.md), including
+the known issues, before relying on it. The current stable release is
+v2.12.0 ([release notes](RELEASE_2.12.0.md),
+[upgrade guide](UPGRADE_2.12.md)).
 
 v2.0.0 is a major release, **Desktop Application Completion**: it completes
 the first-party desktop application foundation — ListBox, Select, TextArea,

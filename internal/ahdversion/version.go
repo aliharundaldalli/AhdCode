@@ -3,6 +3,6 @@
 package ahdversion
 
 const (
-	Number  = "2.12.0"
+	Number  = "3.0.0-rc.1"
 	Display = "AhdCode v" + Number
 )
