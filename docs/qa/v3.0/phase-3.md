@@ -196,7 +196,11 @@ minutes, points at the Simulator service on the runner rather than at the
 application; it is not proven, and the timeout is unchanged. Recorded on
 recurrence: the launch time, any `simctl` call or cleanup over 30 s, whether
 the process runs, its Simulator log and any crash report. It has not
-recurred in the runs since (47184291457, 47191631963).
+recurred in the runs since (47184291457, 47191631963, 47216045876). In
+47216045876 (attempt 2) the new timing logged `simctl bootstatus took
+1m54s` on a run that then passed: the Simulator service on hosted runners
+can be minutes slow to answer, which supports, but does not prove, the
+explanation above.
 
 Known limits: a build interrupted by a signal can leave its temporary
 folder (same as desktop builds); iOS touches in CI are synthetic (the

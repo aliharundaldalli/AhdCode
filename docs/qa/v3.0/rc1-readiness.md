@@ -101,7 +101,7 @@ real device yet.
 | --- | --- | --- |
 | CI 47209460619 | `71437e8` (version `3.0.0-rc.1`) | 5 jobs failed, all at the CI's release gates, which still expected `AhdCode v2.12.0` and 2.12.0 file names; the artifacts themselves were built (Linux archives `AhdCode-3.0.0-rc.1-linux-{amd64,arm64}.tar.gz` built, leak-checked, verified). iOS 47209460633 passed. |
 | CI 47216045838 | `ff7814c` (gates pinned to `3.0.0-rc.1`) | **all 20 jobs pass**: Linux archives installed and run, macOS arm64 tar.gz/pkg/dmg built and the pkg installed (`versions/3.0.0-rc.1`), Windows x64 installer built and installed, native acceptance on Linux ARM64 and macOS x64, Web/PWA, databases, real windows, Android (APK, release APK, App Bundle, every device test 3/3) |
-| iOS 47216045876 | `ff7814c` | first attempt cancelled without a runner (I1); re-run in progress when this was written; recorded in the next update |
+| iOS 47216045876 | `ff7814c` | first attempt cancelled without a runner (I1); re-run (attempt 2): **all steps pass** — Simulator contents, device link, package rules, keyboard and SQLite in the Simulator |
 
 Artifacts built by run 47216045838 (CI artifacts only, unsigned, not
 published):
