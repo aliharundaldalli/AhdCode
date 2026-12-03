@@ -753,7 +753,8 @@ func mainActivity(id string, testHooks, release bool) string {
     public boolean dispatchTouchEvent(MotionEvent event) {
         boolean traced = ScreenView.trace && event.getActionMasked() != MotionEvent.ACTION_MOVE;
         if (traced) {
-            android.util.Log.d("AhdCode", "activity touch " + event.getActionMasked() + " at " + event.getX() + ","
+            android.util.Log.d("AhdCode", "activity touch " + event.getActionMasked() + " touch mode "
+                + getWindow().getDecorView().isInTouchMode() + " at " + event.getX() + ","
                 + event.getY() + " t=" + event.getEventTime() + " late "
                 + (android.os.SystemClock.uptimeMillis() - event.getEventTime()) + " ms");
         }
@@ -770,7 +771,8 @@ func mainActivity(id string, testHooks, release bool) string {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (ScreenView.trace && event.getAction() == KeyEvent.ACTION_DOWN) {
-            android.util.Log.d("AhdCode", "activity key " + KeyEvent.keyCodeToString(event.getKeyCode()) + " focus "
+            android.util.Log.d("AhdCode", "activity key " + KeyEvent.keyCodeToString(event.getKeyCode())
+                + " touch mode " + getWindow().getDecorView().isInTouchMode() + " focus "
                 + (getCurrentFocus() == null ? "none" : getCurrentFocus().getClass().getSimpleName())
                 + " late " + (android.os.SystemClock.uptimeMillis() - event.getEventTime()) + " ms");
         }
@@ -803,7 +805,7 @@ func mainActivity(id string, testHooks, release bool) string {
     }
 `
 	focusTrace := `
-        traceLine("window focus " + focused + " t=" + android.os.SystemClock.uptimeMillis());`
+        traceLine("window focus " + focused + " touch mode " + view.isInTouchMode() + " t=" + android.os.SystemClock.uptimeMillis());`
 	insetsTrace := `
                     traceLine("insets ime " + insets.getInsets(WindowInsets.Type.ime()).bottom + " visible "
                         + insets.isVisible(WindowInsets.Type.ime()) + " t=" + android.os.SystemClock.uptimeMillis());`
@@ -876,6 +878,9 @@ public class MainActivity extends Activity {
             setAlpha(0f);
             setBackground(null);
             setFocusableInTouchMode(true);
+            if (Build.VERSION.SDK_INT >= 26) {
+                setDefaultFocusHighlightEnabled(false);
+            }
             setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
             if (Build.VERSION.SDK_INT >= 26) {
                 setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
@@ -1117,6 +1122,14 @@ public class MainActivity extends Activity {
 
         ScreenView(Context context) {
             super(context);
+            // The screen fills the application: Android's default focus
+            // highlight, drawn over a focused view while the window is not
+            // in touch mode (after a key, Back, a hardware keyboard), would
+            // darken all of it by 12% (D13). The program draws its own
+            // focus.
+            if (Build.VERSION.SDK_INT >= 26) {
+                setDefaultFocusHighlightEnabled(false);
+            }
         }
 
         @Override

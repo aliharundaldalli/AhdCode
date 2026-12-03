@@ -88,7 +88,7 @@ func TestActivityForwardsTheLifecycleAndKeepsTheSafeArea(t *testing.T) {
 	if hooked := mainActivity("dev.ahdcode.app.x", true, false); !strings.Contains(hooked, "\"android.permission.DUMP\"") || !strings.Contains(hooked, "dev.ahdcode.app.x.IME_TEST") {
 		t.Fatal("the test hook is missing or not restricted")
 	}
-	order := []string{"class ScreenView extends EbitenView", "Ahdmobile.touch(kind, id,", "!event.isSystem() && (!held.isEmpty() || !Ahdmobile.inputSettled())",
+	order := []string{"class ScreenView extends EbitenView", "setDefaultFocusHighlightEnabled(false)", "Ahdmobile.touch(kind, id,", "!event.isSystem() && (!held.isEmpty() || !Ahdmobile.inputSettled())",
 		"focus.dispatchKeyEvent(event)", "keyCode == android.view.KeyEvent.KEYCODE_BACK",
 		"Ahdmobile.start(getFilesDir()", "new ScreenView(this)", "setOnApplyWindowInsetsListener",
 		"WindowInsets.Type.systemBars()", "WindowInsets.Type.displayCutout()", "WindowInsets.Type.ime()",
