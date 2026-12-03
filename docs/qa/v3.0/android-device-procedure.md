@@ -5,14 +5,17 @@
 The CI runs the Android device tests on an x86_64 emulator. This procedure
 runs the same tests on a physical ARM64 phone, which executes the APK's
 `arm64-v8a` library, and adds the checks that only a person can make. It
-takes about 20 minutes.
+takes about 30–60 minutes.
 
 ## What you need
 
-- An ARM64 Android phone, Android 6.0 (API 23) or later, that you may
-  install test applications on. The tests install and uninstall four
-  applications with ids under `dev.ahdcode.test.` and briefly change two
-  settings (screen rotation lock and rotation), which they restore.
+- An ARM64 Android phone, Android 6.0 (API 23) or later. The tests install
+  and finally remove five applications with ids under `dev.ahdcode.test.`,
+  and change five settings (rotation, the keyboards), which they save first
+  and put back on every exit, even after a failure or Ctrl-C. Nothing else
+  on the phone is touched: no root, no system files, no other application's
+  data or accounts. Read the [safety review](android-device-safety.md)
+  first; it lists every operation.
 - A computer with this repository, Go 1.26, a JDK 17+, and the Android SDK
   and NDK (`tooling/android/install_sdk.sh <folder>` installs them under
   Google's Android SDK License Agreement; read it first:
@@ -24,13 +27,22 @@ takes about 20 minutes.
 
 1. Settings → About phone → tap "Build number" seven times (developer
    options).
-2. Settings → System → Developer options → turn on "USB debugging". On some
-   phones also turn on "USB debugging (Security settings)" or "Disable
-   permission monitoring" so that `adb shell input` can tap.
-3. Optional, faster runs: Developer options → set the three animation scales
-   to "Animation off".
-4. Connect the phone, accept the "Allow USB debugging?" prompt, unlock the
-   screen and keep it on (Developer options → "Stay awake").
+2. Settings → System → Developer options → turn on "USB debugging".
+3. Connect the phone, accept the "Allow USB debugging?" prompt for this
+   computer, unlock the screen.
+4. Optional: turn on Do Not Disturb, so that no notification covers the test
+   applications or appears on a screenshot.
+
+Some phones (Xiaomi, Oppo, Realme) refuse taps sent by adb unless a further
+developer option is turned on ("USB debugging (Security settings)",
+"Disable permission monitoring"). Those options lower the phone's
+protection; turn one on only if the run reports that its taps had no
+effect, and turn it off again right after the run. The same holds for
+"Stay awake": not needed if you keep the screen on, and to be turned off
+afterwards if used.
+
+After the run: Developer options → "Revoke USB debugging authorizations"
+and turn "USB debugging" off, unless you want to keep them.
 
 ## Run the automated tests
 
@@ -49,8 +61,10 @@ only device.
 tooling/android/run_device_tests.sh
 ```
 
-It refuses to start unless exactly one authorized ARM64 phone is connected,
-then runs every Android test with ARM64-only packages for the device tests:
+It shows every operation it will perform and starts only after you type
+`yes`. It refuses to start unless exactly one authorized ARM64 phone is
+connected, unlocked, with none of the test applications already installed;
+then it saves the five settings and runs every Android test with ARM64-only packages for the device tests:
 GUI, Canvas, keyboard (D7, D10), SQLite, the release APK
 (`TestAndroidDeviceRelease`), F3's reproduction
 (`TestAndroidDeviceBurstThenSave`) and D12's (`TestAndroidDeviceTypeRightAfterTap`).
@@ -85,14 +99,21 @@ connection of a test-only receiver that only `adb shell` can reach.
 
 ## Check by hand
 
-Install the GUI test application once more and use it with your fingers:
+Install the keyboard test application once more, under one of the test
+ids, and use it with your fingers:
 
 ```bash
-go run ./cmd/ahdcode package internal/packaging/testdata/android/keyboard_app.ahd --target android-arm64 -o arm64-manual
+go run ./cmd/ahdcode package internal/packaging/testdata/android/keyboard_app.ahd --target android-arm64 --app-id dev.ahdcode.test.keyboard -o arm64-manual
 ```
 
 ```bash
 "$ANDROID_HOME/platform-tools/adb" install -r arm64-manual/keyboard_app.apk
+```
+
+When you are done, remove it (only this application):
+
+```bash
+"$ANDROID_HOME/platform-tools/adb" uninstall dev.ahdcode.test.keyboard
 ```
 
 | # | Do | Expect |

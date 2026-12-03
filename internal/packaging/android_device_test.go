@@ -54,15 +54,19 @@ func newDevice(t *testing.T, app string) *device {
 	return d
 }
 
-// startLog clears the device log and reads it from now on: the program's
-// lines (GoLog), crashes, and the activity manager's view of the application.
+// startLog reads the device log from now on: the program's lines (GoLog),
+// crashes, and the activity manager's view of the application. The device's
+// log is never cleared (on a person's phone it holds every application's
+// log): reading starts at the device's current second, and lines before a
+// unique start marker this test writes are skipped.
 func (d *device) startLog() {
 	d.t.Helper()
 	d.stopLog()
-	d.run("logcat", "-c")
+	since := strings.TrimSpace(d.shell("date '+%m-%d %H:%M:%S.000'"))
+	marker := fmt.Sprintf("ahdcode-test-start %d", time.Now().UnixNano())
 	// IInputConnectionWrapper and RemoteInputConnectionImpl report input
 	// method calls made on a connection that is no longer active.
-	command := exec.Command(d.adb, "logcat", "-v", "brief", "GoLog:I", "AhdCode:D", "AndroidRuntime:E", "DEBUG:*",
+	command := exec.Command(d.adb, "logcat", "-T", since, "-v", "brief", "GoLog:I", "AhdCode:D", "AndroidRuntime:E", "DEBUG:*",
 		"IInputConnectionWrapper:*", "RemoteInputConnectionImpl:*", "InputMethodManager:*", "LatinIME:*",
 		"ActivityManager:I", "ActivityTaskManager:I", "*:S")
 	output, err := command.StdoutPipe()
@@ -72,14 +76,20 @@ func (d *device) startLog() {
 	if err := command.Start(); err != nil {
 		d.t.Fatalf("adb logcat: %v", err)
 	}
+	defer d.shell("log", "-t", "AhdCode", marker)
 	d.mu.Lock()
 	d.stream, d.program, d.all = command, nil, nil
 	d.mu.Unlock()
 	go func() {
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		started := false
 		for scanner.Scan() {
 			line := strings.TrimRight(scanner.Text(), "\r")
+			if !started {
+				started = strings.Contains(line, marker)
+				continue
+			}
 			d.mu.Lock()
 			d.all = append(d.all, line)
 			// Brief format: "I/GoLog   ( 1234): text".
@@ -128,7 +138,68 @@ func (d *device) run(args ...string) string {
 
 func (d *device) shell(args ...string) string {
 	d.t.Helper()
+	if len(args) > 0 && (args[0] == "input" || strings.HasPrefix(args[0], "input ")) {
+		d.requireFocus()
+	}
 	return d.run(append([]string{"shell"}, args...)...)
+}
+
+// requireFocus makes sure taps, keys and text go to the test application:
+// on a person's phone, input sent while another application, a
+// notification or the lock screen has the focus would act on it. If the
+// test application does not have the focus within three seconds, the test
+// stops without sending the input.
+func (d *device) requireFocus() {
+	d.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		focus := strings.TrimSpace(d.run("shell", "dumpsys window | grep -E 'mCurrentFocus='"))
+		if strings.Contains(focus, d.app+"/") {
+			return
+		}
+		if time.Now().After(deadline) {
+			d.t.Fatalf("not sending input: the test application does not have the focus (%s)", privateFocus(focus, d.app))
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// privateDevice is set by tooling/android/run_device_tests.sh: the device
+// is a person's phone, so failure reports keep only what concerns the test
+// application and the system's own windows.
+var privateDevice = os.Getenv("AHDCODE_TEST_PRIVATE_DEVICE") == "1"
+
+// systemWindows are the windows a report may name on a person's phone.
+var systemWindows = []string{"StatusBar", "NavigationBar", "Taskbar", "InputMethod", "ScreenDecor",
+	"NotificationShade", "Wallpaper", "Keyguard", "ActivityRecordInputSink"}
+
+// keepPrivate filters report lines on a person's phone: lines about the test
+// application, AhdCode's own log tags, or a system window.
+func keepPrivate(lines []string, app, pid string) []string {
+	if !privateDevice {
+		return lines
+	}
+	var kept []string
+	for _, line := range lines {
+		keep := strings.Contains(line, app) || strings.Contains(line, "AhdCode") || strings.Contains(line, "GoLog") ||
+			(pid != "" && (strings.Contains(line, " "+pid+" ") || strings.Contains(line, "( "+pid+")") || strings.Contains(line, "("+pid+")")))
+		for _, name := range systemWindows {
+			keep = keep || strings.Contains(line, name)
+		}
+		if keep {
+			kept = append(kept, line)
+		}
+	}
+	return kept
+}
+
+// privateFocus names the focused window only if it is the test
+// application's or the system's.
+func privateFocus(focus, app string) string {
+	if kept := keepPrivate([]string{focus}, app, ""); len(kept) == 0 {
+		return "another application"
+	}
+	return focus
 }
 
 func (d *device) install(apk string) {
@@ -206,11 +277,19 @@ func (d *device) fail(format string, arguments ...any) {
 	if d.running() {
 		running = "running"
 	}
+	// On a person's phone every report below keeps only lines about the
+	// test application, AhdCode's tags and the system's windows.
+	pidOutput, _ := exec.Command(d.adb, "shell", "pidof", d.app).Output()
+	pid := strings.TrimSpace(string(pidOutput))
+	lines = keepPrivate(lines, d.app, pid)
+	private := func(text string) string {
+		return strings.Join(keepPrivate(strings.Split(text, "\n"), d.app, pid), "\n")
+	}
 	// The whole device log (every tag: input dispatch, ANRs, the input
 	// method) and the windows on screen, to tell a lost tap from a stalled
 	// application.
 	if whole, err := exec.Command(d.adb, "logcat", "-d", "-t", "400").CombinedOutput(); err == nil {
-		d.t.Logf("whole device log, last 400 lines:\n%s", whole)
+		d.t.Logf("whole device log, last 400 lines:\n%s", private(string(whole)))
 	}
 	if windows, err := exec.Command(d.adb, "shell", "dumpsys", "window", "windows").CombinedOutput(); err == nil {
 		var summary []string
@@ -219,7 +298,7 @@ func (d *device) fail(format string, arguments ...any) {
 				summary = append(summary, strings.TrimSpace(line))
 			}
 		}
-		d.t.Logf("windows:\n%s", strings.Join(summary, "\n"))
+		d.t.Logf("windows:\n%s", private(strings.Join(summary, "\n")))
 	}
 	// What is drawn over the application (dim and scrim layers) and which
 	// window the input dispatcher would give a touch to.
@@ -231,7 +310,7 @@ func (d *device) fail(format string, arguments ...any) {
 				lines = append(lines, strings.TrimSpace(line))
 			}
 		}
-		d.t.Logf("surface layers (dim, scrim, taskbar):\n%s", strings.Join(lines[:min(len(lines), 80)], "\n"))
+		d.t.Logf("surface layers (dim, scrim, taskbar):\n%s", private(strings.Join(lines[:min(len(lines), 80)], "\n")))
 	}
 	if windows, err := exec.Command(d.adb, "shell", "dumpsys", "window", "windows").CombinedOutput(); err == nil {
 		var lines []string
@@ -248,7 +327,7 @@ func (d *device) fail(format string, arguments ...any) {
 				keep--
 			}
 		}
-		d.t.Logf("taskbar, input method and application windows:\n%s", strings.Join(lines, "\n"))
+		d.t.Logf("taskbar, input method and application windows:\n%s", private(strings.Join(lines, "\n")))
 	}
 	if input, err := exec.Command(d.adb, "shell", "dumpsys", "input").CombinedOutput(); err == nil {
 		text := string(input)
@@ -260,7 +339,7 @@ func (d *device) fail(format string, arguments ...any) {
 					lines = append(lines, strings.TrimSpace(line))
 				}
 			}
-			d.t.Logf("input dispatcher windows (top first):\n%s", strings.Join(lines[:min(len(lines), 60)], "\n"))
+			d.t.Logf("input dispatcher windows (top first):\n%s", private(strings.Join(lines[:min(len(lines), 60)], "\n")))
 		}
 	}
 	focus, _ := exec.Command(d.adb, "shell", "dumpsys", "window", "displays").CombinedOutput()
@@ -270,6 +349,7 @@ func (d *device) fail(format string, arguments ...any) {
 			focused = append(focused, strings.TrimSpace(line))
 		}
 	}
+	focused = keepPrivate(focused, d.app, pid)
 	d.t.Fatalf(format+"\napplication %s; %s\ndevice log:\n%s", append(arguments, running, strings.Join(focused, "; "), strings.Join(lines, "\n"))...)
 }
 
@@ -1148,4 +1228,39 @@ func deviceTargets() string {
 		return targets
 	}
 	return "android-arm64,android-x64"
+}
+
+// On a person's phone, reports keep only the test application's lines,
+// AhdCode's tags and system windows; nothing about other applications.
+func TestKeepPrivateReportsOnlyTheTestApplication(t *testing.T) {
+	lines := []string{
+		"12-03 10:00:00.000  4321  4321 D AhdCode : activity touch 0",
+		"I/GoLog   ( 4321): save 1 name=Ayse",
+		"12-03 10:00:00.000   540   560 I ActivityManager: Start proc 777:com.example.chat/u0a99",
+		"12-03 10:00:00.000  4321  4400 W System  : something in the test process",
+		"Window #3 Window{1 u0 com.example.bank/.Main}:",
+		"Window #4 Window{2 u0 dev.ahdcode.test.gui/dev.ahdcode.test.gui.MainActivity}:",
+		"Window #5 Window{3 u0 StatusBar}:",
+		"12-03 10:00:00.000   999   999 I Messages: a message from a friend",
+	}
+	privateDevice = false
+	if got := keepPrivate(lines, "dev.ahdcode.test.gui", "4321"); len(got) != len(lines) {
+		t.Fatalf("an emulator's report was filtered: %v", got)
+	}
+	privateDevice = true
+	t.Cleanup(func() { privateDevice = false })
+	got := strings.Join(keepPrivate(lines, "dev.ahdcode.test.gui", "4321"), "\n")
+	for _, kept := range []string{"activity touch 0", "save 1 name=Ayse", "something in the test process", "dev.ahdcode.test.gui/", "StatusBar"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("lost %q:\n%s", kept, got)
+		}
+	}
+	for _, dropped := range []string{"com.example.chat", "com.example.bank", "a message from a friend"} {
+		if strings.Contains(got, dropped) {
+			t.Errorf("kept %q:\n%s", dropped, got)
+		}
+	}
+	if privateFocus("mCurrentFocus=Window{9 u0 com.example.bank/.Main}", "dev.ahdcode.test.gui") != "another application" {
+		t.Error("another application's window was named")
+	}
 }
