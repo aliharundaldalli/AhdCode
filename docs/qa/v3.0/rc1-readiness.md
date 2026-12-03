@@ -41,8 +41,8 @@ desktop, in-process on phones). The agreement tests cover both:
 `TestRunAndBuildAcceptUnicodePathsWithSpaces`.
 
 CI evidence on the code of this candidate: runs 47184291522 and 47191631961
-(all 20 jobs pass), iOS runs 47184291457 and 47191631963. The commit that
-sets the version is verified by its own CI run, recorded in §6.
+(all 20 jobs pass), iOS runs 47184291457 and 47191631963; on the candidate
+itself (version `3.0.0-rc.1`), run 47216045838 (all 20 jobs pass), §6.
 
 ## 2. Security and data integrity
 
@@ -97,5 +97,27 @@ real device yet.
 
 ## 6. CI on the version change
 
-Pending: filled in from the CI and iOS runs of the commit that sets
-`3.0.0-rc.1`.
+| Run | Commit | Result |
+| --- | --- | --- |
+| CI 47209460619 | `71437e8` (version `3.0.0-rc.1`) | 5 jobs failed, all at the CI's release gates, which still expected `AhdCode v2.12.0` and 2.12.0 file names; the artifacts themselves were built (Linux archives `AhdCode-3.0.0-rc.1-linux-{amd64,arm64}.tar.gz` built, leak-checked, verified). iOS 47209460633 passed. |
+| CI 47216045838 | `ff7814c` (gates pinned to `3.0.0-rc.1`) | **all 20 jobs pass**: Linux archives installed and run, macOS arm64 tar.gz/pkg/dmg built and the pkg installed (`versions/3.0.0-rc.1`), Windows x64 installer built and installed, native acceptance on Linux ARM64 and macOS x64, Web/PWA, databases, real windows, Android (APK, release APK, App Bundle, every device test 3/3) |
+| iOS 47216045876 | `ff7814c` | first attempt cancelled without a runner (I1); re-run in progress when this was written; recorded in the next update |
+
+Artifacts built by run 47216045838 (CI artifacts only, unsigned, not
+published):
+
+| File | SHA-256 |
+| --- | --- |
+| `AhdCode-3.0.0-rc.1-linux-amd64.tar.gz` | `b37c72a1308e70632fcfe0f60fd2b08b5f4aa97c092b0b035b4c8e5045c8897c` |
+| `AhdCode-3.0.0-rc.1-linux-arm64.tar.gz` | `ad1f16c9e0f170324fe6d7ff3ff782e804d33bdb5bb151b6401684bef87f0b26` |
+| `AhdCode-3.0.0-rc.1-macos-arm64-unsigned.dmg` | `d567ffc4153c1024c4e6e6e07536c726437c104cf9985cafca5eaae582080385` |
+| `AhdCode-3.0.0-rc.1-macos-arm64-unsigned.pkg` | `8db13ff55c1dde8ec1a0c9ec88af32dbb68b7efff8ad7c88403340a89a0f032b` |
+| `AhdCode-3.0.0-rc.1-macos-arm64-unsigned.tar.gz` | `69a6f6b17cf0bf6f1dec4a56ba9e60bc5af72dc4debe12f1ded7985606078b2c` |
+| `AhdCode-3.0.0-rc.1-macos-x64-unsigned.dmg` | `f68d777313362985bbdeed1d05b633ed65834b3bf348df0e51e3f95e05f38184` |
+| `AhdCode-3.0.0-rc.1-macos-x64-unsigned.pkg` | `245083097fe62f04127de702b312ef6e3e9eddbbd26808726c7252aa9d56d08d` |
+| `AhdCode-3.0.0-rc.1-macos-x64-unsigned.tar.gz` | `9f56f3092853e51401c423e7410fd20b2a522e329b257d2fa494192838456d12` |
+| `AhdCode-3.0.0-rc.1-windows-x64.exe` | `4cd40691991adb7866378e2a409610f3a9ec7b4ecf2f1e8b8219b52393d367fb` |
+
+The gates stay literal values (`AhdCode v3.0.0-rc.1`, `AhdCode-3.0.0-rc.1-…`)
+rather than being read from the source, so a release cannot change its
+identity without the CI saying so.
