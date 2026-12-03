@@ -19,31 +19,27 @@ reported as not done, never as passed.
 
 ## Build and install the test applications
 
-From the repository root:
+One command, from the repository root on the Mac, with the device connected
+and unlocked:
 
 ```bash
-for app in gui_app keyboard_app sqlite_app canvas_app; do
-  go run ./cmd/ahdcode package internal/packaging/testdata/android/$app.ahd --target ios-arm64 \
-    --app-id dev.example.ahdcode.$app --output ios-manual \
-    --sign-identity "Apple Development: Your Name (TEAMID)" \
-    --provisioning-profile ~/profiles/ahdcode-tests.mobileprovision
-done
+tooling/ios/prepare_device_checks.sh "Apple Development: Your Name (TEAMID)" ~/profiles/ahdcode-tests.mobileprovision <UDID> dev.example.ahdcode
 ```
 
-(A wildcard development profile, App ID `dev.example.ahdcode.*`, covers all
-four.) Install each one:
+It builds `gui_app`, `keyboard_app`, `sqlite_app` and `canvas_app` for
+`ios-arm64`, signed with your identity and profile, as
+`dev.example.ahdcode.guiapp`, `….keyboardapp`, `….sqliteapp` and
+`….canvasapp` (Apple's bundle identifiers allow no underscores), and
+installs them. A wildcard development profile for `dev.example.ahdcode.*`
+that lists the device covers all four. `xcrun devicectl list devices`
+shows the UDID; `security find-identity -v -p codesigning` shows the
+identity.
+
+To see what an application writes while you use it:
 
 ```bash
-xcrun devicectl list devices
+xcrun devicectl device process launch --console --device <UDID> dev.example.ahdcode.keyboardapp
 ```
-
-```bash
-xcrun devicectl device install app --device <UDID> ios-manual/keyboard_app.ipa
-```
-
-What the program writes appears in Console.app (select the device, filter by
-the application's name) and, while the device is attached, in
-`xcrun devicectl device process launch --console --device <UDID> dev.example.ahdcode.keyboard_app`.
 
 ## Checks
 

@@ -192,3 +192,24 @@ func TestBuildIOSRunsEveryStepInOrder(t *testing.T) {
 		t.Error("an invalid bundle id was accepted")
 	}
 }
+
+// Apple's bundle identifiers allow letters, digits, hyphens and periods; the
+// default one is derived from the name without underscores.
+func TestIOSBundleIDs(t *testing.T) {
+	for _, id := range []string{"dev.ahdcode.app.notes", "com.example.my-app", "a.b", "dev.ahdcode.app.app-2026"} {
+		if !ValidBundleID(id) {
+			t.Errorf("%q refused", id)
+		}
+	}
+	for _, id := range []string{"notes", "dev.ahdcode.app.ledger_app", "dev..x", ".dev.x", "dev.x.", "dev.ünlü.x", "dev x.y", ""} {
+		if ValidBundleID(id) {
+			t.Errorf("%q accepted", id)
+		}
+	}
+	if got := DefaultBundleID("Ledger App"); got != "dev.ahdcode.app.ledger-app" || !ValidBundleID(got) {
+		t.Errorf("default %q", got)
+	}
+	if err := BuildIOS(IOSToolchain{}, IOSApp{ID: "dev.ahdcode.app.ledger_app", Target: "ios-simulator"}, nil, nil, t.TempDir(), "x.app"); err == nil {
+		t.Error("a bundle id with an underscore was built")
+	}
+}

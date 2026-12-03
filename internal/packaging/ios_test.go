@@ -226,6 +226,7 @@ func TestIOSPackageRules(t *testing.T) {
 		"android key":       {Entry: console, Target: "ios-simulator", Keystore: "k"},
 		"identity android":  {Entry: console, Target: "android-arm64", SignIdentity: "x"},
 		"identity desktop":  {Entry: console, Target: HostTarget(), SignIdentity: "x"},
+		"underscore id":     {Entry: console, Target: "ios-simulator", AppID: "dev.example.ledger_app"},
 	} {
 		options.Output = filepath.Join(dir, "dist")
 		if result := Package(options); result.Application != "" || diagnosticText(result) == "" {
@@ -249,7 +250,13 @@ type simulator struct {
 
 func (s *simulator) xcrun(args ...string) string {
 	s.t.Helper()
+	began := time.Now()
 	output, err := exec.Command("xcrun", append([]string{"simctl"}, args...)...).CombinedOutput()
+	// A slow Simulator service, not the application, is what a long simctl
+	// call shows (finding I4); record it.
+	if took := time.Since(began); took > 30*time.Second {
+		s.t.Logf("simctl %s took %v", args[0], took.Round(time.Second))
+	}
 	if err != nil {
 		s.t.Fatalf("simctl %v: %v\n%s", args, err, output)
 	}
@@ -296,9 +303,13 @@ func newSimulator(t *testing.T, app string) *simulator {
 	exec.Command("xcrun", "simctl", "boot", s.udid).Run() // fails harmlessly when booted
 	s.xcrun("bootstatus", s.udid, "-b")
 	t.Cleanup(func() {
+		began := time.Now()
 		s.stop()
 		exec.Command("xcrun", "simctl", "terminate", s.udid, s.app).Run()
 		exec.Command("xcrun", "simctl", "uninstall", s.udid, s.app).Run()
+		if took := time.Since(began); took > 30*time.Second {
+			t.Logf("cleaning up the Simulator took %v", took.Round(time.Second))
+		}
 	})
 	return s
 }

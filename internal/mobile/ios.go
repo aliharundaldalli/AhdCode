@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -145,7 +146,7 @@ func BuildIOS(tools IOSToolchain, app IOSApp, bind IOSBinder, run Runner, work, 
 	if err := CheckIOSSigning(app); err != nil {
 		return err
 	}
-	if !ValidApplicationID(app.ID) {
+	if !ValidBundleID(app.ID) {
 		return fmt.Errorf("%q cannot be a bundle identifier; use two or more dot-separated names such as dev.ahdcode.app.notes", app.ID)
 	}
 	if app.VersionCode <= 0 {
@@ -259,6 +260,23 @@ func frameworkSlice(xcframework string, simulator bool) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("the xcframework has no %s slice", map[bool]string{true: "Simulator", false: "device"}[simulator])
+}
+
+// bundleIDPattern is Apple's rule for CFBundleIdentifier: letters, digits,
+// hyphens and periods (no underscores), at least two parts.
+var bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+
+// ValidBundleID reports whether id can be an iOS bundle identifier.
+func ValidBundleID(id string) bool {
+	return len(id) <= 155 && bundleIDPattern.MatchString(id)
+}
+
+// DefaultBundleID derives a bundle identifier from an application name, as
+// DefaultApplicationID does for Android but with hyphens, which Apple
+// allows, for the underscores it does not: "Ledger App" ->
+// dev.ahdcode.app.ledger-app.
+func DefaultBundleID(name string) string {
+	return strings.ReplaceAll(DefaultApplicationID(name), "_", "-")
 }
 
 // IOSTestNotification is the Darwin notification that makes a test build

@@ -157,7 +157,7 @@ kimlik ve provisioning profilinin yetkileriyle imzalı `dist/notes.ipa`
 yazar; App Store için Apple Distribution kimliği ve App Store profiliyle
 `--release` ekleyin (bkz. [yayın prosedürü](qa/v3.0/release-procedure.md)).
 Kimlik ve profil olmadan cihaz derlemesi reddedilir: imzasız uygulama
-kurulamaz. `--name`, `--app-id` (bundle kimliği), `--version-code`
+kurulamaz. `--name`, `--app-id` (bundle kimliği: Apple'ın istediği gibi harf, rakam, tire ve nokta; varsayılan kimlikte boşluklar tire olur), `--version-code`
 (`CFBundleVersion`), `--version-name` ve `--icon` Android'dekiyle aynı
 anlamdadır; ikon iOS'un istediği gibi 1024 piksele ölçeklenir ve opak
 yapılır.

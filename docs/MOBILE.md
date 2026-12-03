@@ -157,7 +157,7 @@ profile; add `--release` with an Apple Distribution identity and an App
 Store profile for the App Store (see the
 [release procedure](qa/v3.0/release-procedure.md)). A device build without
 an identity and a profile is refused: an unsigned application cannot be
-installed. `--name`, `--app-id` (the bundle identifier), `--version-code`
+installed. `--name`, `--app-id` (the bundle identifier: letters, digits, hyphens and periods, as Apple requires; the default turns spaces into hyphens), `--version-code`
 (`CFBundleVersion`), `--version-name` and `--icon` mean what they mean for
 Android; the icon is scaled to 1024 pixels and made opaque, as iOS requires.
 

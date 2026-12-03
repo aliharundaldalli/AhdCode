@@ -46,13 +46,19 @@ The phone must be listed as `device` (not `unauthorized`), and it must be the
 only device.
 
 ```bash
-AHDCODE_TEST_ANDROID=1 AHDCODE_TEST_ANDROID_DEVICE=1 AHDCODE_TEST_ANDROID_TARGETS=android-arm64 AHDCODE_TEST_SCREENSHOT_DIR=$PWD/arm64-screens go test -count=1 -v -timeout 90m -run 'TestAndroidAPKContents|TestAndroidReleaseAPK|TestAndroidDevice' ./internal/packaging 2>&1 | tee arm64-test.log
+tooling/android/run_device_tests.sh
 ```
 
-This includes the release APK on the phone (`TestAndroidDeviceRelease`) and
-the F3 reproduction (`TestAndroidDeviceBurstThenSave`: fast typing then
-Save, 8 rounds with Back, rotation and the background). If any test fails,
-collect the device's state at once, before touching the phone:
+It refuses to start unless exactly one authorized ARM64 phone is connected,
+then runs every Android test with ARM64-only packages for the device tests:
+GUI, Canvas, keyboard (D7, D10), SQLite, the release APK
+(`TestAndroidDeviceRelease`), F3's reproduction
+(`TestAndroidDeviceBurstThenSave`) and D12's (`TestAndroidDeviceTypeRightAfterTap`).
+The phone's rotation and keyboard settings are put back afterwards. It
+writes `android-arm64-results-<time>/` with `device.txt`, `test.log`,
+`summary.txt`, the screenshots and, if a test failed, a device report for
+each test application, collected at once by
+`tooling/android/collect_device_report.sh`, which can also be run by hand:
 
 ```bash
 tooling/android/collect_device_report.sh dev.ahdcode.test.keyboard arm64-report
@@ -69,9 +75,8 @@ library, so a pass cannot come from another ABI. Confirm the phone's ABI:
 "$ANDROID_HOME/platform-tools/adb" shell getprop ro.product.cpu.abilist
 ```
 
-Record for the report: phone model, Android version
-(`adb shell getprop ro.build.version.release`), ABI list, `arm64-test.log`,
-the screenshots, and the `arm64-report` folder of any failure.
+Send the results folder with the report; `device.txt` records the phone
+model, Android version and ABIs.
 
 What the tests check is listed in [phase-2.md §3](phase-2.md#3-tests). The
 keyboard test opens the phone's own keyboard and types with key events; it

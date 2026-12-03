@@ -42,7 +42,7 @@ func packageIOS(options Options, result Result) Result {
 	result.Target = options.Target
 	appID := options.AppID
 	if appID == "" {
-		appID = mobile.DefaultApplicationID(options.Name)
+		appID = mobile.DefaultBundleID(options.Name)
 	}
 	app := mobile.IOSApp{
 		ID: appID, Label: options.Name, VersionCode: options.VersionCode, VersionName: options.VersionName,
@@ -52,8 +52,8 @@ func packageIOS(options Options, result Result) Result {
 	if err := mobile.CheckIOSSigning(app); err != nil {
 		return fail("%s", err.Error())
 	}
-	if !mobile.ValidApplicationID(appID) {
-		return fail("%q cannot be a bundle identifier; use two or more dot-separated names such as dev.ahdcode.app.notes", appID)
+	if !mobile.ValidBundleID(appID) {
+		return fail("%q cannot be a bundle identifier; use two or more dot-separated names of letters, digits and hyphens, such as dev.ahdcode.app.notes", appID)
 	}
 	_, img, err := loadIcon(options.Icon)
 	if err != nil {

@@ -561,15 +561,20 @@ func (d *device) layouts() []image.Point {
 
 // useSetting sets a secure setting for the test and restores its earlier
 // value, or its absence, when the test ends.
-func (d *device) useSetting(name, value string) {
+func (d *device) useSetting(name, value string) { d.t.Helper(); d.useSettingIn("secure", name, value) }
+
+// useSettingIn changes a device setting for the test and puts back what it
+// was, so that running the tests on a person's phone leaves its settings
+// (rotation, keyboards) as they were.
+func (d *device) useSettingIn(namespace, name, value string) {
 	d.t.Helper()
-	earlier := strings.TrimSpace(d.shell("settings", "get", "secure", name))
-	d.shell("settings", "put", "secure", name, value)
+	earlier := strings.TrimSpace(d.shell("settings", "get", namespace, name))
+	d.shell("settings", "put", namespace, name, value)
 	d.t.Cleanup(func() {
 		if earlier == "null" || earlier == "" {
-			exec.Command(d.adb, "shell", "settings", "delete", "secure", name).Run()
+			exec.Command(d.adb, "shell", "settings", "delete", namespace, name).Run()
 		} else {
-			exec.Command(d.adb, "shell", "settings", "put", "secure", name, earlier).Run()
+			exec.Command(d.adb, "shell", "settings", "put", namespace, name, earlier).Run()
 		}
 	})
 }
@@ -707,9 +712,8 @@ func TestAndroidDeviceBurstThenSave(t *testing.T) {
 	d := newDevice(t, "dev.ahdcode.test.keyboard")
 	d.install(apk)
 	d.useSetting("show_ime_with_hard_keyboard", "1")
-	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
-	d.shell("settings", "put", "system", "user_rotation", "0")
-	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
+	d.useSettingIn("system", "accelerometer_rotation", "0")
+	d.useSettingIn("system", "user_rotation", "0")
 	d.startLog()
 	d.launch()
 	d.expect("started")
@@ -929,9 +933,8 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	// Show the on-screen keyboard even though the emulator reports a
 	// hardware keyboard, as a phone without one does.
 	d.useSetting("show_ime_with_hard_keyboard", "1")
-	d.shell("settings", "put", "system", "accelerometer_rotation", "0")
-	d.shell("settings", "put", "system", "user_rotation", "0")
-	t.Cleanup(func() { exec.Command(d.adb, "shell", "settings", "put", "system", "user_rotation", "0").Run() })
+	d.useSettingIn("system", "accelerometer_rotation", "0")
+	d.useSettingIn("system", "user_rotation", "0")
 	d.startLog()
 	d.launch()
 	d.expect("started")
@@ -963,6 +966,13 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	// every change (to offer suggestions), concurrently with the test, which
 	// made run 46672856053 compose over that word.
 	keyboards := strings.Fields(d.shell("ime", "list", "-s"))
+	// The keyboard the person uses, put back afterwards.
+	chosen := strings.TrimSpace(d.shell("settings", "get", "secure", "default_input_method"))
+	if chosen == "" || chosen == "null" {
+		if len(keyboards) > 0 {
+			chosen = keyboards[0]
+		}
+	}
 	for _, keyboard := range keyboards {
 		d.shell("ime", "disable", keyboard)
 	}
@@ -970,8 +980,8 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 		for _, keyboard := range keyboards {
 			exec.Command(d.adb, "shell", "ime", "enable", keyboard).Run()
 		}
-		if len(keyboards) > 0 {
-			exec.Command(d.adb, "shell", "ime", "set", keyboards[0]).Run()
+		if chosen != "" {
+			exec.Command(d.adb, "shell", "ime", "set", chosen).Run()
 		}
 	})
 	d.forget()
@@ -1012,8 +1022,8 @@ func TestAndroidDeviceKeyboard(t *testing.T) {
 	for _, keyboard := range keyboards {
 		d.shell("ime", "enable", keyboard)
 	}
-	if len(keyboards) > 0 {
-		d.shell("ime", "set", keyboards[0])
+	if chosen != "" {
+		d.shell("ime", "set", chosen)
 	}
 
 	// Back closes the keyboard and not the screen.
