@@ -323,6 +323,7 @@ func (s *simulator) launch() {
 	if err := command.Start(); err != nil {
 		s.t.Fatalf("simctl launch: %v", err)
 	}
+	s.t.Logf("%s launched %s", time.Now().UTC().Format("15:04:05.000"), s.app)
 	s.mu.Lock()
 	s.stream, s.lines, s.seen = command, nil, 0
 	s.mu.Unlock()
@@ -336,6 +337,44 @@ func (s *simulator) launch() {
 			s.mu.Unlock()
 		}
 	}()
+}
+
+// diagnose records why the application wrote nothing: whether its process
+// runs, its own log and SpringBoard's launch messages for the last minutes,
+// and any crash report it left.
+func (s *simulator) diagnose() {
+	s.t.Helper()
+	run := func(args ...string) string {
+		output, _ := exec.Command("xcrun", append([]string{"simctl"}, args...)...).CombinedOutput()
+		return string(output)
+	}
+	var running []string
+	for _, line := range strings.Split(run("spawn", s.udid, "launchctl", "list"), "\n") {
+		if strings.Contains(line, s.app) {
+			running = append(running, strings.TrimSpace(line))
+		}
+	}
+	s.t.Logf("%s launchctl entries for %s: %v", time.Now().UTC().Format("15:04:05.000"), s.app, running)
+	executable := ""
+	if container := strings.TrimSpace(run("get_app_container", s.udid, s.app)); container != "" {
+		executable = strings.TrimSuffix(filepath.Base(container), ".app")
+	}
+	predicate := `subsystem == "com.apple.runningboard" OR process == "SpringBoard" OR process == "` + executable + `"`
+	logged := run("spawn", s.udid, "log", "show", "--last", "3m", "--style", "compact", "--predicate", predicate)
+	lines := strings.Split(logged, "\n")
+	var relevant []string
+	for _, line := range lines {
+		if executable != "" && strings.Contains(line, executable) || strings.Contains(line, s.app) {
+			relevant = append(relevant, line)
+		}
+	}
+	s.t.Logf("Simulator log about the application (last 3 minutes):\n%s", strings.Join(relevant[max(0, len(relevant)-120):], "\n"))
+	home, _ := os.UserHomeDir()
+	reports, _ := filepath.Glob(filepath.Join(home, "Library", "Logs", "DiagnosticReports", executable+"*"))
+	for _, report := range reports {
+		data, _ := os.ReadFile(report)
+		s.t.Logf("crash report %s:\n%s", report, string(data[:min(len(data), 6000)]))
+	}
 }
 
 func (s *simulator) stop() {
@@ -382,6 +421,7 @@ func (s *simulator) wait(want string, match func(string) bool) {
 		}
 		s.mu.Unlock()
 		if time.Now().After(deadline) {
+			s.diagnose()
 			s.t.Fatalf("the application did not write %q; its console:\n%s", want, s.output())
 		}
 		time.Sleep(200 * time.Millisecond)

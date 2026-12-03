@@ -124,28 +124,67 @@ existing agreement tests cover it: `TestGUIHelperAndInProcessModesAgree`,
 | Background data integrity | Pause handler runs on pause; it sees text still being composed (D10); iOS asks for background time | Phase 2 device tests; `TestIOSSimulatorKeyboard` |
 | Rapid repeated input | Touch queue lossless (R1); text input whole-snapshot (D7) on Android and iOS | Phase 2 §9–10; `TestIOSSimulatorKeyboard` burst |
 
-### 4.1 Open finding F3 (under investigation)
+### 4.1 F3 investigation (stabilization round, 2026-12-03)
 
-Run 46967401145, `TestAndroidDeviceKeyboard`, third repetition: after the
-26-letter burst the trace shows the whole burst being composed
-(`ime composition 28 bytes` = `öabcdefghijklmnopqrstuvwxyz`); about six
-seconds later the composition ends and the keyboard closes, which matches
-the time of the test's tap on Save; but no touch of that tap reached the
-application's view, and the program wrote no `save 7`. The repetitions
-before passed, as did run 46861725463 (3/3). Unlike D7 the text was not
-altered; whether the tap was delivered elsewhere or the application
-stopped processing is not yet known: the screenshots and full device log
-are in the run's artifact, which this environment cannot download. The
-test now logs each tap's time and position and, on failure, the whole
-device log and the window list; the test itself is unchanged.
+**F3 as first seen.** Run 46967401145, `TestAndroidDeviceKeyboard`, third
+repetition: after the 26-letter burst (fully composed, `ime composition 28
+bytes`), the test's Save tap produced no touch at the application's view
+and no `save 7`; about six seconds later the composition ended and the
+keyboard closed. The text was not altered (unlike D7).
 
-Since then the keyboard test passed 6 of 6 (run 46974130838 and its
-re-run); over the four runs of this round it passed 11 of 12. F3 has not
-recurred with the diagnostics in place, so its cause is still unknown. It
-stays open: a rare lost tap after fast typing would be a real defect, and
-one clean round is not a fix. When it recurs, the job log will show the
-tap's time and position, the whole device log (input dispatch, any ANR)
-and the windows on screen.
+**Method.** Each stage a touch or key passes through is measured in traced
+debug builds (none of it is in a release build, which
+`TestReleaseActivityHasNoTestCode` checks): arrival at the activity (and how
+late after the event), the view that has the focus, touch mode, main-thread
+stalls over 400 ms, window focus and keyboard insets, the host's touch
+queue, window-loop gaps over 400 ms, the GUI's press and release (widget
+and click), draw and render sizes. On a failure the device tests print the
+whole device log, the windows, SurfaceFlinger's dim/scrim layers, the input
+dispatcher's window order and the screenshot's commonest exact colors.
+`TestAndroidDeviceBurstThenSave` repeats F3's sequence (26 keys in one
+command, Save two seconds later) eight times per repetition, also with
+Back, rotation and the background before Save, and a 26-key deletion
+followed by Save after each; every saved text is checked exactly.
+`TestAndroidDeviceTypeRightAfterTap` types the first letter in the same
+command as the tap. No existing expectation was changed.
+
+**Defects found and fixed by measurement:**
+
+| ID | Severity | Measured cause | Fix | Evidence |
+| --- | --- | --- | --- | --- |
+| D12 | MAJOR (data, release build) | The release test saved `k` for `Ok`. Run 47164220287: the key `Y` reached the activity at 17:44:32.568 with the screen view focused; the window loop took the tap that focuses the TextInput at 17:44:32.594 and only then moved the focus to the platform text field; the key went to the screen, which types nothing into a field being edited, and was lost (`OkHies`). | The host counts touches reported and touches handled by a finished update (`TouchesSettled`); the screen view holds keys that arrive while touches are unsettled and delivers them in order, at most 500 ms later, to the view that then has the focus, after what the update queued (the text field's focus). System keys are never held. In release builds too. | `TestAndroidDeviceTypeRightAfterTap` 2/3 → 3/3 (runs 47172078475, 47178230343, 47184291522); release device test 3/3 in each |
+| D13 | MAJOR (visible) | Run 47178230343: after Back closed the keyboard, every application color was × 0.878 (#F2F2F2 → #D5D5D5, #FF00FF → #E000E0) and the bars were not; SurfaceFlinger applied no dimming (all dimmingRatio 1.0) and no window covered the application (input dispatcher: the activity is the top touchable window). 0.878 = 1 − 0x1F/0xFF: Android's default focus highlight (#1F000000), drawn over the focused view while the window is out of touch mode — keys leave touch mode, and ending the text session gives the focus to the screen view, which fills the application. A person with a hardware keyboard or D-pad would see the whole application greyed. | The screen view and the text field disable the default focus highlight (API 26+); the program draws its own focus. | `TestAndroidDeviceBurstThenSave` 0/3 → 3/3 (run 47184291522; 24 burst-then-Save and 24 delete-then-Save cycles, exact texts) |
+
+**F3 itself: not reproduced, cause not proven.** Since the
+instrumentation, F3's exact sequence (burst, Save straight after) ran 33
+times: 6 in each of runs 47156989325, 47164220287, 47172078475 and
+47178230343 (the keyboard test and the reproduction test's first round,
+three repetitions each; those runs stopped the reproduction test at its
+second round, on D13) and 9 in run 47184291522 (also its fifth round). The
+Save tap reached the activity, the queue and the GUI every time. Before D12 and D13 were
+fixed, every failure the reproduction produced was one of them. F3's
+original trace (no touch at the view, the keyboard closing six seconds
+later, composition finished without AhdCode stopping it) is consistent
+with the window having left touch mode during the burst, as in D13, but
+that is not proven, and F3 is therefore **not closed**. If it recurs, the
+job log will show which stage the tap reached.
+
+Also measured, not a defect: during a 26-key burst through the system
+keyboard on the CI emulator, keys reach the activity up to 1.6 s after
+they were made; the application's main thread then stalls up to ~700 ms
+when the keyboard closes. No key was lost or reordered in any run.
+
+### 4.2 iOS: one launch without output
+
+iOS run 47178230273: `TestIOSSimulatorKeyboard` got no console output at
+all within 60 s of launching (not even the window loop's first lines); the
+SQLite test right after it in the same Simulator passed. In passing runs
+the application wrote `started` 6–8.5 minutes after the Simulator was
+chosen (packaging included), so whether this launch was slow, crashed or
+lost its console is unknown. The timeout is unchanged; the test now logs
+the launch time and, on such a failure, whether the process runs, its
+Simulator log and any crash report. Run 47172078452 was cancelled without
+a runner (I1).
 
 Known limits: a build interrupted by a signal can leave its temporary
 folder (same as desktop builds); iOS touches in CI are synthetic (the
@@ -176,8 +215,8 @@ verified only by the device procedure.
 | Android release APK/AAB | done: release APK (local, CI, emulator 3/3) and App Bundle (CI) |
 | Signing and secrets handled safely | done (§4) |
 | iOS build/packaging works | done in CI for the Simulator and (unsigned) device link; signed device build untested (no identity) |
-| CI checks pass | yes on the current code: CI run 46974130838 20/20 and its Android re-run, iOS run 46974130678; one earlier Android failure (F3) is unexplained and open |
-| D7 and D10 do not return | no altered or lost text in any run on Android or iOS; F3 (a Save tap lost once after the burst, 1 of 12) is open |
+| CI checks pass | CI run 47184291522 (`bd70fa3`) 20/20 with every Android device test 3/3; iOS run 47184291457 pass (one earlier iOS launch without output, §4.2) |
+| D7 and D10 do not return | no altered or lost text in any run on Android or iOS since the D12 fix; F3 open (not reproduced, cause not proven, §4.1) |
 | No desktop/Web regression | none found: local suites and all desktop, Web and database CI jobs pass (§3.3) |
 | Unverified areas stated | §2, §6 |
 | Distribution and test procedures documented | done |
