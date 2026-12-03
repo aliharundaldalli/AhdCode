@@ -221,6 +221,48 @@ func (d *device) fail(format string, arguments ...any) {
 		}
 		d.t.Logf("windows:\n%s", strings.Join(summary, "\n"))
 	}
+	// What is drawn over the application (dim and scrim layers) and which
+	// window the input dispatcher would give a touch to.
+	if layers, err := exec.Command(d.adb, "shell", "dumpsys", "SurfaceFlinger").CombinedOutput(); err == nil {
+		var lines []string
+		for _, line := range strings.Split(string(layers), "\n") {
+			lower := strings.ToLower(line)
+			if strings.Contains(lower, "dim") || strings.Contains(lower, "scrim") || strings.Contains(lower, "taskbar") {
+				lines = append(lines, strings.TrimSpace(line))
+			}
+		}
+		d.t.Logf("surface layers (dim, scrim, taskbar):\n%s", strings.Join(lines[:min(len(lines), 80)], "\n"))
+	}
+	if windows, err := exec.Command(d.adb, "shell", "dumpsys", "window", "windows").CombinedOutput(); err == nil {
+		var lines []string
+		keep := 0
+		for _, line := range strings.Split(string(windows), "\n") {
+			if strings.Contains(line, "Window #") {
+				keep = 0
+				if strings.Contains(line, "Taskbar") || strings.Contains(line, d.app) || strings.Contains(line, "InputMethod") {
+					keep = 45
+				}
+			}
+			if keep > 0 {
+				lines = append(lines, strings.TrimSpace(line))
+				keep--
+			}
+		}
+		d.t.Logf("taskbar, input method and application windows:\n%s", strings.Join(lines, "\n"))
+	}
+	if input, err := exec.Command(d.adb, "shell", "dumpsys", "input").CombinedOutput(); err == nil {
+		text := string(input)
+		if start := strings.Index(text, "Windows:"); start >= 0 {
+			section := text[start:]
+			var lines []string
+			for _, line := range strings.Split(section, "\n")[:min(400, strings.Count(section, "\n"))] {
+				if strings.Contains(line, "name=") || strings.Contains(line, "touchableRegion") || strings.Contains(line, "frame=") {
+					lines = append(lines, strings.TrimSpace(line))
+				}
+			}
+			d.t.Logf("input dispatcher windows (top first):\n%s", strings.Join(lines[:min(len(lines), 60)], "\n"))
+		}
+	}
 	focus, _ := exec.Command(d.adb, "shell", "dumpsys", "window", "displays").CombinedOutput()
 	var focused []string
 	for _, line := range strings.Split(string(focus), "\n") {
