@@ -52,7 +52,16 @@ func xtool(name string, args ...string) ([]byte, error) {
 	if ctx.Err() != nil {
 		return output, fmt.Errorf("%s %v timed out", name, args)
 	}
-	return output, err
+	if err != nil {
+		// Name the command and keep its error output: in run 47230356337 a
+		// screenshot failed with only "exit status 1".
+		var stderr []byte
+		if exit, ok := err.(*exec.ExitError); ok {
+			stderr = exit.Stderr
+		}
+		return output, fmt.Errorf("%s %v: %w %s", name, args, err, strings.TrimSpace(string(stderr)))
+	}
+	return output, nil
 }
 
 // realWindowMu keeps real-window tests from sharing the display: each one
@@ -182,7 +191,7 @@ func (live *liveProgram) screenshot(id string) *image.RGBA {
 	live.t.Helper()
 	geometry, err := xtool("xdotool", "getwindowgeometry", "--shell", id)
 	if err != nil {
-		live.t.Fatal(err)
+		live.t.Fatalf("%v; visible windows: [%s]\n%s", err, openWindows(), live.output.String())
 	}
 	values := map[string]string{}
 	for _, line := range strings.Fields(string(geometry)) {
@@ -196,9 +205,10 @@ func (live *liveProgram) screenshot(id string) *image.RGBA {
 		if data, err = xtool("import", "-window", "root", "-crop", crop, "+repage", "png:-"); err == nil {
 			break
 		}
+		live.t.Logf("screenshot attempt %d: %v", attempt+1, err)
 	}
 	if err != nil {
-		live.t.Fatal(err)
+		live.t.Fatalf("%v; visible windows: [%s]\n%s", err, openWindows(), live.output.String())
 	}
 	decoded, err := png.Decode(bytes.NewReader(data))
 	if err != nil {

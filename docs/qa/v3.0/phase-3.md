@@ -207,6 +207,25 @@ folder (same as desktop builds); iOS touches in CI are synthetic (the
 Simulator cannot be touched by a test), so UIKit touch delivery itself is
 verified only by the device procedure.
 
+### 4.3 Finding F4: one desktop screenshot failure under Xvfb
+
+Run 47230356337 (commit `8d24f60`, which changed no desktop code):
+`TestRealWindowFormModesAgree/helper` failed at the screenshot step with
+only `exit status 1`, 0.76 s after typing "Ayşe 1" into window 2097185 had
+completed (247 ms). The in-process mode passed in the same run, and the job
+passed in the four runs before. The test's message did not say which
+command failed (`xdotool getwindowgeometry` or, three times, `import`) nor
+its error output, so the cause is **not known**. On a window that no longer
+exists `xdotool getwindowgeometry` exits 1 with `BadWindow`, which would fit
+the helper's window having closed or been replaced, but nothing in the log
+shows that. It is not the same symptom as Phase 2's F2 (typed text lost;
+here typing completed and the screenshot failed).
+
+Not reproduced: 5 of 5 local runs under Xvfb passed. The test is unchanged;
+its failure report now names the command, its error output, each failed
+capture attempt, the visible windows and the program's output, so a
+recurrence shows where it fails. F4 stays open.
+
 ## 5. CI infrastructure notes (not code failures)
 
 | ID | What happened |

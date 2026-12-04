@@ -61,6 +61,7 @@ itself (version `3.0.0-rc.1`), run 47216045838 (all 20 jobs pass), §6.
 | ID | Finding | State |
 | --- | --- | --- |
 | F3 | A tap lost once after 26 keys within milliseconds (CI emulator) | open; not reproduced in 42 measured repetitions; D13 may explain it, not proven ([Phase 3 §4.1](phase-3.md#41-f3-investigation-stabilization-round-2026-12-03)) |
+| F4 | One desktop screenshot under Xvfb failed with only "exit status 1" (helper mode, run 47230356337) | open; cause not known, not reproduced in 5 local runs; the report now names the command and its error ([Phase 3 §4.3](phase-3.md#43-finding-f4-one-desktop-screenshot-failure-under-xvfb)) |
 | I4 | One iOS Simulator launch without output for 60 s, with `simctl` itself taking minutes | open; attributed to the Simulator service, not proven; measured further on recurrence ([Phase 3 §4.2](phase-3.md#42-ios-one-launch-without-output)) |
 
 ## 4. Real devices: what to run
